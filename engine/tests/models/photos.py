@@ -84,7 +84,10 @@ def write_megapixels(original: Path, megapixels: list[float], out_dir: Path = HE
 
 
 def _megapixels(text: str) -> float:
-    value = float(text)
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
     if not (math.isfinite(value) and value > 0):
         raise argparse.ArgumentTypeError(f"{text!r} is not a size in megapixels")
     return value
@@ -98,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         type=_megapixels,
         nargs="+",
         metavar="N",
-        help="write photo-<N>mp.jpg at each of these sizes instead of the committed sizes",
+        help="after the original: write photo-<N>mp.jpg at each of these sizes, not the committed sizes",
     )
     parser.add_argument(
         "--out", type=Path, default=HERE, metavar="FOLDER", help="where to write (default: beside this file)"

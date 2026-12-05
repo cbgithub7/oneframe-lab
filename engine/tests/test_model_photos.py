@@ -70,5 +70,7 @@ def test_the_photo_tool_enlarges_to_megapixels(tmp_path: Path, capsys: pytest.Ca
     assert [p.name for p in several] == ["photo-0.3mp.jpg", "photo-1mp.jpg"]
     with Image.open(several[0]) as image:
         assert abs(image.width * image.height - 300_000) <= 3_000
-    with pytest.raises(SystemExit):
-        photos.main([str(original), "--megapixels", "0", "--out", str(out)])
+    for none in ("0", "many"):
+        with pytest.raises(SystemExit):
+            photos.main([str(original), "--megapixels", none, "--out", str(out)])
+        assert f"'{none}' is not a size in megapixels" in capsys.readouterr().err
