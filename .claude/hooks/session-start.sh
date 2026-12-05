@@ -1,6 +1,7 @@
 #!/bin/bash
-# Prepare a Claude Code on the web container for this repo: the Node LTS in .node-version, the uv
-# the engine requires, the engine's locked Python environment, and the app's npm packages, so
+# Prepare a Claude Code on the web container for this repo: the Node in .node-version (the version
+# the pinned Electron bundles), the uv the engine requires, the engine's locked Python environment,
+# and the app's npm packages, so
 # `npm run check`, `npm run engine:check` and `npm run versions` work from the first prompt.
 #
 # Versions come from the repo's own files, never from this script, so bumping them (see
@@ -29,7 +30,7 @@ case "$(uname -m)" in
   *) echo "session-start: unsupported architecture $(uname -m)" >&2; exit 1 ;;
 esac
 
-# Node (the LTS in .node-version), from nodejs.org.
+# Node (the version in .node-version, which Electron bundles), from nodejs.org.
 NODE_DIR="$TOOLS/node-v$NODE_VERSION"
 if [ ! -x "$NODE_DIR/bin/node" ]; then
   NODE_TAR="node-v$NODE_VERSION-linux-$NODE_ARCH.tar.xz"

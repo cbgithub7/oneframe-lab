@@ -85,9 +85,10 @@ the [README](README.md#commands).
   within 1 s of Run. A viewer draws within a budget of points and memory, kept in code and named
   in the spec that adds it. Held by review until the page's tests hold it.
 - **Versions.** Latest stable, pinned exactly. A runtime pins the newest release its family's code
-  and wheels support, backed by a bench report. Every exception is in `versions.json` with its
-  reason and review date ([docs/versions.md](docs/versions.md)). Held by `npm run versions`; a
-  runtime's pins by review, until that command reads them.
+  and wheels support, backed by a bench report. Node tracks the version the pinned Electron
+  bundles, as [docs/versions.md](docs/versions.md) defines, not the latest Node LTS. Every exception
+  is in `versions.json` with its reason and review date (the same document). Held by
+  `npm run versions`; a runtime's pins by review, until that command reads them.
 - **One data root.** Everything the app, the engine, a runtime child or a tool writes goes under
   the data root or the model store, at a path `oneframe/layout.py` names (`app/main/paths.js`
   mirrors it; `contracts/layout.json` holds the two equal). The only exceptions are its `outside`
