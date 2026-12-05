@@ -62,6 +62,7 @@ test_a_file_written_in_one_step_ends_lines_in_lf_on_every_system
 test_a_first_way_that_works_is_the_way_recorded
 test_a_fitted_engine_node_runs_at_the_fitted_values_and_says_how_it_was_made
 test_a_formula_is_never_below_zero
+test_a_formula_may_be_the_larger_of_its_parts
 test_a_full_disk_keeps_the_partial
 test_a_full_journal_still_keeps_how_the_run_ended
 test_a_full_partial_answered_with_416_is_hashed
@@ -114,6 +115,7 @@ test_a_malformed_definition_is_a_problem_never_a_crash[runtime.json nested too d
 test_a_malformed_definition_is_a_problem_never_a_crash[runtime.json not utf-8]
 test_a_malformed_definition_is_a_problem_never_a_crash[summary a number]
 test_a_malformed_definition_is_a_problem_never_a_crash[uv.lock's packages not tables]
+test_a_malformed_larger_of_is_refused_by_name
 test_a_manifest_may_not_declare_its_own_precision
 test_a_marker_from_before_formats_is_format_1
 test_a_marker_records_installed
@@ -251,6 +253,7 @@ test_ac1_each_mistake_is_named[factors.checkpoint has no number for large]
 test_ac1_each_mistake_is_named[factors.resolution should name one of the node's choice params]
 test_ac1_each_mistake_is_named[memory.budget is not part of a memory model]
 test_ac1_each_mistake_is_named[needs a number per choice]
+test_ac1_each_mistake_is_named[outside_torch_mb is a number of MB, without larger_of]
 test_ac1_each_mistake_is_named[precision 'fp8', which the model]
 test_ac1_each_mistake_is_named[precisions should list at least one]
 test_ac1_each_mistake_is_named[precisions.fp16.bytes should be a positive number]
@@ -604,6 +607,7 @@ test_the_estimate_matches_the_plans_table[the card at the defaults]
 test_the_estimate_matches_the_plans_table[the processor, chunk_size 512 at 512]
 test_the_estimate_reads_checkpoints_inputs_and_choice_tables
 test_the_failed_way_is_released_before_the_next_starts
+test_the_fit_keeps_the_quality_a_sum_would_give_up
 test_the_hash_follows_the_model
 test_the_hashes_do_not_change_with_line_endings
 test_the_holder_leaves_room_for_the_first_change_only_on_every_card

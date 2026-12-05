@@ -2,7 +2,9 @@
 
 The test node is the plan's: weights of 3000 MB at fp32 and 1500 MB at fp16 and bf16, working
 memory of 200 + 0.00025 × resolution² × bytes + 0.25 × chunk_size MB, two speed-only changes, two
-quality changes and one upgrade. Its numbers are exact by construction, not measured."""
+quality changes and one upgrade. Its numbers are exact by construction, not measured.
+
+Spec 024's larger-of, a formula that is the largest of its parts, is the last section."""
 
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ from fixtures import fit_node, machines
 from oneframe.cache import Cache
 from oneframe.graph import Graph, plan
 from oneframe.manifest import Manifest, ManifestError, parse
-from oneframe.memory.estimate import Device, Learned, Target, estimate, settings_hash
+from oneframe.memory.estimate import Device, Learned, Target, estimate, evaluate, settings_hash
 from oneframe.memory.fit import Fit, can_retry, fit
 from oneframe.memory.learned import (
     RECENT_RATIOS,
@@ -28,7 +30,7 @@ from oneframe.memory.learned import (
     LearnedStore,
     StoreKey,
 )
-from oneframe.memory.model import Formula, Term
+from oneframe.memory.model import Formula, Term, model_hash
 from oneframe.memory.settings import Settings, margin, read_settings
 from oneframe.registry import Registry
 
@@ -280,6 +282,10 @@ MISTAKES: list[tuple[dict[str, Any], str]] = [
         "without terms",
     ),
     (
+        {"outside_torch_mb": {"larger_of": [{"mb": 10}, {"mb": 20}], "source": SOURCE}},
+        "outside_torch_mb is a number of MB, without larger_of",
+    ),
+    (
         {"changes": [{"set": {"chunk_size": 512}, "costs": "cheap"}]},
         "changes[0].costs should be speed or quality",
     ),
@@ -517,6 +523,7 @@ def _fit(
     learned: Learned | None = None,
     after: Fit | None = None,
     model: bool = True,
+    inputs: dict[str, Any] | None = None,
     **memory: Any,
 ) -> Fit:
     m = _load(tmp_path, **memory)
@@ -525,7 +532,7 @@ def _fit(
         m.memory if model else None,
         _values(m, **(explicit or {})),
         set(explicit or {}),
-        {"image": None},
+        inputs or {"image": None},
         machine,
         _target(machine),
         learned or Learned(),
@@ -1032,3 +1039,134 @@ def test_a_card_only_a_precision_change_can_use_is_still_considered(tmp_path: Pa
     assert (tight.device, tight.values["precision"], tight.reduced) == ("cuda", "fp16", True)
     never = _fit(tmp_path, held, settings=Settings(never_reduce_quality=True), **BF16_FIRST)
     assert never.device == "cpu" and never.warning is not None and never.warning["alternative"] is None
+
+
+# -- spec 024: a formula that is the larger of its parts -----------------------------------------
+
+# One part grows with a param and one with the photo, as the peak spec 005's AC7 found does.
+LEVEL_PART: dict[str, Any] = {"mb": 100, "terms": [{"coef": 0.001, "of": ["resolution", "resolution"]}]}
+PHOTO_PART: dict[str, Any] = {"mb": 50, "terms": [{"coef": 0.00007, "of": ["image.pixels"]}]}
+LARGER: dict[str, Any] = {"larger_of": [LEVEL_PART, PHOTO_PART], "source": SOURCE}
+SUM: dict[str, Any] = {"mb": 150, "terms": [*LEVEL_PART["terms"], *PHOTO_PART["terms"]], "source": SOURCE}
+SMALL_PHOTO = {"image": {"width": 640, "height": 480}}
+LARGE_PHOTO = {"image": {"width": 4000, "height": 3000}}  # 12 MP: the photo's part is 890 MB
+
+
+def test_a_formula_may_be_the_larger_of_its_parts(tmp_path: Path) -> None:
+    m = _load(
+        tmp_path,
+        working=LARGER,
+        weights_on_device={
+            "larger_of": [{"terms": [{"coef": 0.5, "of": ["weights"]}]}, {"mb": 1000}],
+            "source": SOURCE,
+        },
+        system_mb={
+            "larger_of": [{"terms": [{"coef": 1, "of": ["weights"]}]}, {"mb": 2000}],
+            "source": SOURCE,
+        },
+    )
+    model = m.memory
+    assert model is not None
+    assert model.working == Formula(
+        0,
+        (),
+        SOURCE,
+        (
+            Formula(100, (Term(0.001, ("resolution", "resolution")),), SOURCE),
+            Formula(50, (Term(0.00007, ("image.pixels",)),), SOURCE),
+        ),
+    )
+    assert model.hash == model_hash(m.raw["memory"])  # of the manifest's JSON, whatever its form
+    high = estimate(model, _values(m, resolution=2048), SMALL_PHOTO, CARD, Learned())
+    assert high.working == pytest.approx(100 + 0.001 * 2048 * 2048) and high.basis == "known"
+    low = estimate(model, _values(m, resolution=64), LARGE_PHOTO, CARD, Learned())
+    assert low.working == pytest.approx(50 + 0.00007 * 12_000_000)
+    # The other formulas that take terms: half the weights or 1000 MB on the card, and the weights
+    # or 2000 MB in system memory, whichever is larger at each precision.
+    assert low.device == pytest.approx(1500 + 890) and low.system == 3000
+    half = estimate(model, _values(m, resolution=64, precision="fp16"), LARGE_PHOTO, CARD, Learned())
+    assert half.device == pytest.approx(1000 + 890) and half.system == 2000
+    # Unknown when any part is, for that part's reason, even where another part would be the larger.
+    unmeasured = _load(
+        tmp_path,
+        working={
+            "larger_of": [LEVEL_PART, {**PHOTO_PART, "mb": None}],
+            "source": "the photo's part: no run yet",
+        },
+    )
+    assert unmeasured.memory is not None
+    values = _values(unmeasured, resolution=2048)
+    unknown = estimate(unmeasured.memory, values, SMALL_PHOTO, CARD, Learned())
+    assert (unknown.device, unknown.working, unknown.basis) == (None, None, "unknown")
+    assert unknown.why == "not measured (the photo's part: no run yet)"
+    assert evaluate(model.working, model, _values(m, resolution=2048), {}) == (
+        None,
+        "the size of input image is not known",
+    )
+
+
+def test_a_malformed_larger_of_is_refused_by_name(tmp_path: Path) -> None:
+    part = {"mb": 1}
+    nested = {"larger_of": [part, part]}
+    together = _problems(
+        tmp_path,
+        _node(
+            tmp_path,
+            working={"larger_of": [LEVEL_PART], "source": SOURCE},
+            weights_on_device={"larger_of": [part, nested], "source": SOURCE},
+            system_mb={"mb": 500, "terms": [], "larger_of": [part, part], "source": SOURCE},
+        ),
+    )
+    for needle in (
+        "memory.working.larger_of should list at least two parts",
+        "memory.weights_on_device.larger_of[1] is itself a larger_of",
+        "memory.system_mb has mb and terms beside larger_of",
+    ):
+        assert needle in together, needle
+    alone: list[tuple[dict[str, Any], str]] = [
+        ({"larger_of": [part], "source": SOURCE}, "memory.working.larger_of should list at least two parts"),
+        ({"larger_of": part, "source": SOURCE}, "memory.working.larger_of should list at least two parts"),
+        (
+            {"larger_of": [part, nested], "source": SOURCE},
+            "memory.working.larger_of[1] is itself a larger_of",
+        ),
+        ({"mb": 0, **nested, "source": SOURCE}, "memory.working has mb beside larger_of"),
+        ({"terms": [], **nested, "source": SOURCE}, "memory.working has terms beside larger_of"),
+        ({"larger_of": [part, 5], "source": SOURCE}, "memory.working.larger_of[1] should be an object"),
+        (
+            {"larger_of": [part, {"terms": [{"of": ["resolution"]}]}], "source": SOURCE},
+            "memory.working.larger_of[1].terms[0] needs a number coef",
+        ),
+        (
+            {"larger_of": [{"mb": "lots"}, {"terms": [{"coef": 1, "of": ["nope"]}]}], "source": SOURCE},
+            "'nope' is neither a param",
+        ),
+        (nested, "memory.working has no source"),
+    ]
+    for working, needle in alone:
+        assert needle in _problems(tmp_path, _node(tmp_path, working=working)), needle
+
+
+def test_the_fit_keeps_the_quality_a_sum_would_give_up(tmp_path: Path) -> None:
+    # A 6 GB card, and too little system memory for the processor to be a way out.
+    machine = machines.with_system(machines.get("6 GB, compute 7.5"), 5000, 8590)
+    quality = [{"set": {"resolution": 512}, "costs": "quality"}]
+    fits = {
+        name: _fit(tmp_path, machine, inputs=LARGE_PHOTO, working=working, changes=quality, upgrades=None)
+        for name, working in (("sum", SUM), ("larger", LARGER))
+    }
+    needs = {}
+    for name, working in (("sum", SUM), ("larger", LARGER)):
+        m = _load(tmp_path, working=working)
+        assert m.memory is not None
+        needs[name] = estimate(m.memory, _values(m), LARGE_PHOTO, CARD, Learned()).device
+    budget = fits["sum"].to_json()["devices"]["cuda"]["budget"]
+    # 3000 of weights and, at resolution 1024, parts of 1148.576 and 890 MB: 150 MB apart as a sum
+    # of their terms, and the larger of them.
+    assert needs == {"sum": pytest.approx(5038.576), "larger": pytest.approx(4148.576)}
+    assert needs["larger"] < budget < needs["sum"]
+    gave_up, kept = fits["sum"], fits["larger"]
+    assert (gave_up.outcome, gave_up.device, gave_up.applied, gave_up.reduced) == ("fits", "cuda", (0,), True)
+    assert gave_up.values["resolution"] == 512
+    assert (kept.outcome, kept.device, kept.applied, kept.reduced) == ("fits", "cuda", (), False)
+    assert kept.values["resolution"] == 1024

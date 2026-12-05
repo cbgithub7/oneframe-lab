@@ -3,7 +3,7 @@
 Each task leaves `npm run check` and `npm run engine:check` green. Tick as they land. A task that
 adds a test rewrites `engine/tests/collected.txt` with `node scripts/test-guard.js --write` (007).
 
-- [ ] 1. **`larger_of` in the memory model** (requirements 1 to 3). `Formula` gains `larger_of`,
+- [x] 1. **`larger_of` in the memory model** (requirements 1 to 3). `Formula` gains `larger_of`,
   empty for a plain one; `read_formula` reads each part with the code that reads a plain formula
   and names every refusal: fewer than two parts, a part that is a larger-of, `mb` or `terms`
   beside the parts, and `larger_of` on `outside_torch_mb`. `evaluate` answers the largest part,
