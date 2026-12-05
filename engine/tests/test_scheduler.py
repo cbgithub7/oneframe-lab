@@ -35,7 +35,7 @@ from oneframe.memory.settings import Settings
 from oneframe.node import Emit
 from oneframe.node.job import Done, Job
 from oneframe.runtimes.manager import NoRuntimes
-from oneframe.scheduler import Scheduler, _meta
+from oneframe.scheduler import Scheduler, _Maker, _meta
 from oneframe.slots import Place, Slot, Slots
 
 
@@ -1480,3 +1480,188 @@ def test_a_step_that_tries_the_processor_first_goes_beside_a_card_run(
     gates.open("cpu")
     for thread in threads:
         thread.join(30)
+
+
+# -- spec 023's fix-up: the races a review found, each held by a test that fails without its fix ----
+
+# HOLD_CODE's node, but its first call ever (by its gate's `.calls`) fails once the gate opens.
+FAIL_ONCE_CODE = """
+import time
+from pathlib import Path
+
+def run(ctx):
+    gate = Path(ctx.params["gate"])
+    calls = Path(str(gate) + ".calls")
+    with open(calls, "a", encoding="utf-8") as out:
+        out.write("called\\n")
+    first = len(calls.read_text(encoding="utf-8").splitlines()) == 1
+    ctx.stage("held", gate.name)
+    while not gate.exists():
+        ctx.check_stop()
+        time.sleep(0.02)
+    if first:
+        raise RuntimeError("the first call fails")
+    path = ctx.path("text.txt")
+    path.write_text(gate.name, encoding="utf-8")
+    ctx.output("text", path)
+"""
+
+
+def _started(
+    scheduler: Scheduler, events: Events, run_id: str, graph: Graph, stop: threading.Event
+) -> threading.Thread:
+    """One run of `scheduler` on its own thread, with its own stop."""
+    thread = threading.Thread(target=scheduler.run, args=(graph, events.append, stop, run_id), daemon=True)
+    thread.start()
+    return thread
+
+
+def _ended(events: Events, run: str) -> list[dict[str, Any]]:
+    return [
+        e
+        for e in list(events)
+        if e.get("run") == run and e["event"] in ("run.done", "run.failed", "run.stopped")
+    ]
+
+
+def test_a_step_that_fails_gives_its_slot_to_the_run_behind(
+    make_node: MakeNode,
+    scheduler_for: Callable[..., Scheduler],
+    events: Events,
+    gates: Gates,
+    stop_after: Callable[[float], threading.Event],
+) -> None:
+    """A step that fails lets its slot go, so a second run queued for that slot starts and ends
+    done; a failure that kept the slot would leave it waiting to the deadline."""
+    make_node(hold_manifest("test.fail_once", where="runtime"), FAIL_ONCE_CODE)
+    make_node(hold_manifest("test.hold", where="runtime"), HOLD_CODE)
+    start = _runs_at_once(scheduler_for(machine=_with(ROOMY)), events, stop_after(60))
+    threads = [start("a", _one_node("test.fail_once", gate=gates("a")))]
+    wait_until(lambda: _said(events, "a", "stage"), lambda: f"a's step to hold: {events.kinds()}", 30)
+    threads.append(start("b", _one_node("test.hold", gate=gates("b"))))
+    wait_until(lambda: _said(events, "b", "node.queued"), "b's step to queue behind a's")
+    gates.open("b")  # b's node, once it starts, ends at once
+    gates.open("a")
+    wait_until(lambda: _said(events, "a", "run.failed"), lambda: f"a to fail: {events.kinds()}", 30)
+    wait_until(
+        lambda: _said(events, "b", "run.done"), lambda: f"b to take the slot a let go: {events.kinds()}", 30
+    )
+    for thread in threads:
+        thread.join(30)
+    assert _said(events, "a", "node.failed")[0]["step"] == "n"
+    assert _at(events, "a", "node.failed") < _at(events, "b", "node.start")
+
+
+def test_a_stopped_step_never_says_it_is_queued() -> None:
+    """A step whose run is already stopped is Stopped before it joins the slot's line: it says no
+    node.queued, and the line does not keep it."""
+    slots, slot = Slots(), Slot("cpu")
+    holder, late = Place("holder", "n", {}), Place("late", "n", {})
+    slots.take(slot, holder, threading.Event(), lambda _ahead: None)
+    stopped = threading.Event()
+    stopped.set()
+    said: list[Place] = []
+    with pytest.raises(Stopped):
+        slots.take(slot, late, stopped, said.append)
+    assert said == [], "a stopped step says nothing about a queue"
+    with pytest.raises(Stopped):
+        slots.take(Slot("engine"), late, stopped, said.append)  # nor takes a free slot
+    slots.give(slot, holder)
+    assert slots.take(slot, late, threading.Event(), said.append) is False, "the line was left empty"
+    slots.give(slot, late)
+
+
+def test_a_stop_as_the_slot_is_handed_over_never_starts_the_step(
+    make_node: MakeNode,
+    scheduler_for: Callable[..., Scheduler],
+    events: Events,
+    gates: Gates,
+) -> None:
+    """Stop lands at the very moment a waiting step becomes first in its slot's line: the step is
+    stopped, never fitted or started, its node never called and no process started for it, and
+    the slot is free again."""
+    make_node(hold_manifest("test.hold", where="runtime"), HOLD_CODE)
+    scheduler = scheduler_for(machine=_with(ROOMY))
+    slot, holder = Slot("cpu"), Place("holder", "n", {})
+    scheduler.slots.take(slot, holder, threading.Event(), lambda _ahead: None)
+    stop = threading.Event()
+    thread = _started(scheduler, events, "b", _one_node("test.hold", gate=gates("b")), stop)
+    wait_until(lambda: _said(events, "b", "node.queued"), lambda: f"b to queue: {events.kinds()}")
+    with scheduler.slots._changed:  # nothing in the line looks between the two
+        stop.set()
+        scheduler.slots.give(slot, holder)
+    wait_until(lambda: _ended(events, "b"), lambda: f"b to end: {events.kinds()}")
+    thread.join(30)
+    assert _ended(events, "b")[0]["event"] == "run.stopped"
+    assert not _said(events, "b", "node.fit") and not _said(events, "b", "node.start"), events.kinds()
+    assert gates.calls("b") == 0, "no process ran the node"
+    assert scheduler.slots.take(slot, holder, threading.Event(), lambda _ahead: None) is False
+    scheduler.slots.give(slot, holder)
+
+
+def test_a_wait_for_the_same_work_ends_stopped_when_both_are_set() -> None:
+    """The page's Stop sets the maker's stop and the waiter's: when the maker's end is seen first,
+    the waiter is still Stopped, so it never claims the key and starts the step itself."""
+    maker = _Maker(Place("maker", "n", {}))
+    stop = threading.Event()
+    maker.ended.set()
+    stop.set()
+    with pytest.raises(Stopped):
+        maker.wait(stop)
+    maker.wait(threading.Event())  # ended and not stopped: it goes on
+
+
+@pytest.mark.parametrize("ends", ["stopped", "failed"])
+def test_the_same_work_is_made_again_when_its_maker_does_not_make_it(
+    make_node: MakeNode,
+    scheduler_for: Callable[..., Scheduler],
+    events: Events,
+    gates: Gates,
+    stop_after: Callable[[float], threading.Event],
+    ends: str,
+) -> None:
+    """The run making a key another run waits for is stopped (by its id), or fails: the waiter
+    finds no result in the cache and makes it itself, and ends done."""
+    make_node(hold_manifest("test.once"), FAIL_ONCE_CODE if ends == "failed" else HOLD_CODE)
+    scheduler = scheduler_for()
+    graph = _one_node("test.once", gate=gates("once"))
+    stop_a, stop_b = threading.Event(), stop_after(60)
+    threads = [_started(scheduler, events, "a", graph, stop_a)]
+    wait_until(lambda: _said(events, "a", "stage"), lambda: f"a's step to hold: {events.kinds()}")
+    threads.append(_started(scheduler, events, "b", graph, stop_b))
+    wait_until(lambda: _said(events, "b", "node.queued"), "b's step to wait for a's")
+    if ends == "stopped":
+        stop_a.set()
+        wait_until(lambda: _said(events, "a", "run.stopped"), "a to stop")
+        wait_until(lambda: _said(events, "b", "stage"), lambda: f"b to make it itself: {events.kinds()}")
+    gates.open("once")
+    for thread in threads:
+        thread.join(30)
+    assert _said(events, "a", "run.stopped" if ends == "stopped" else "run.failed"), events.kinds()
+    assert _said(events, "b", "run.done"), events.kinds()
+    assert gates.calls("once") == 2, "the waiter ran the node itself"
+    assert _said(events, "b", "node.start") and not _said(events, "b", "node.cached")
+
+
+def test_a_stop_of_both_runs_never_starts_the_waiting_step(
+    make_node: MakeNode,
+    scheduler_for: Callable[..., Scheduler],
+    events: Events,
+    gates: Gates,
+) -> None:
+    """The page's Stop, one stop for every run: the maker ends stopped, and the step that waited
+    for it ends stopped too, whichever it saw first, without starting or calling the node."""
+    make_node(hold_manifest("test.once"), HOLD_CODE)
+    scheduler = scheduler_for()
+    graph = _one_node("test.once", gate=gates("once"))
+    stop = threading.Event()
+    threads = [_started(scheduler, events, "a", graph, stop)]
+    wait_until(lambda: _said(events, "a", "stage"), lambda: f"a's step to hold: {events.kinds()}")
+    threads.append(_started(scheduler, events, "b", graph, stop))
+    wait_until(lambda: _said(events, "b", "node.queued"), "b's step to wait for a's")
+    stop.set()
+    for thread in threads:
+        thread.join(30)
+    assert [_ended(events, run)[0]["event"] for run in ("a", "b")] == ["run.stopped", "run.stopped"]
+    assert not _said(events, "b", "node.start")
+    assert gates.calls("once") == 1

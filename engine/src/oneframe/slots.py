@@ -13,9 +13,8 @@ Standard library only: the engine's process holds one set of slots, which its sc
 
 from __future__ import annotations
 
-import contextlib
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -64,9 +63,13 @@ class Slots:
 
     def take(self, slot: Slot, place: Place, stop: threading.Event, queued: Callable[[Place], None]) -> bool:
         """Take `slot` for `place`, waiting behind each place already in its line; whether it
-        waited. `queued` is told the place just ahead, once, when it must wait; Stopped if `stop`
-        is set while it waits."""
+        waited. `queued` is told the place just ahead, once, when it must wait. Stopped if `stop` is
+        set before it joins the line, while it waits, or as the slot comes to it, so a stopped step
+        never says node.queued and never holds the slot (an attempt holding it would start its
+        process before it looked at the stop)."""
         with self._changed:
+            if stop.is_set():
+                raise Stopped()
             line = self._lines.setdefault(slot, [])
             ahead = line[-1] if line else None
             line.append(place)
@@ -79,6 +82,8 @@ class Slots:
                     if stop.is_set():
                         raise Stopped()
                     self._changed.wait(POLL_S)
+                if stop.is_set():  # stopped as the slot came to it
+                    raise Stopped()
         except BaseException:  # stopped, or the event could not be said: the line goes on without it
             self.give(slot, place)
             raise
@@ -93,14 +98,3 @@ class Slots:
             if not line:
                 self._lines.pop(slot, None)
             self._changed.notify_all()
-
-    @contextlib.contextmanager
-    def held(
-        self, slot: Slot, place: Place, stop: threading.Event, queued: Callable[[Place], None]
-    ) -> Iterator[None]:
-        """`slot`, held by `place` for the block."""
-        self.take(slot, place, stop, queued)
-        try:
-            yield
-        finally:
-            self.give(slot, place)

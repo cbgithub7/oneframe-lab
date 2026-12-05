@@ -166,10 +166,13 @@ class _Maker:
     ended: threading.Event = field(default_factory=threading.Event)
 
     def wait(self, stop: threading.Event) -> None:
-        """Until it has ended; Stopped if `stop` is set first."""
+        """Until it has ended; Stopped if `stop` is set first, or by the time it has: a Stop that
+        ends the maker's run too (the page's Stop) must not let this step claim the key and start."""
         while not self.ended.wait(POLL_S):
             if stop.is_set():
                 raise Stopped()
+        if stop.is_set():
+            raise Stopped()
 
 
 class _Making:
