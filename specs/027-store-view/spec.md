@@ -1,0 +1,109 @@
+# 027: The model store's view per runtime (Hugging Face layout)
+
+Status: approved
+Owner approval: 2026-12-05, with 025 to 027 as one decision; every open question answered
+as recommended
+
+The part of [003](../003-model-store/spec.md) that its Decisions taken moved to "a short part
+before step 4": "refs/main, hard links, `ctx.snapshot` and `ctx.revision`, the per-runtime
+commit rule, the hub lookup tests, and the pin tool's folder expansion and code report".
+Handoff step 3b. TripoSR is the first model that needs it (M2, before any Hunyuan3D node);
+Depth Pro, MoGe-2/3 and SAM 2.1 load one local file each. Nothing a person sees changes.
+The section and decisions of 003 and its `research.md` are the source for the mechanics;
+this spec names the contract and leaves them to be read, not repeated.
+
+## Problem
+
+Libraries such as `transformers` and `diffusers` load a model from a Hugging Face cache
+layout (`models--org--name/snapshots/<commit>/...`), a folder of several files, never one
+path. The store keeps single files by sha256 and `ctx.file` gives one path, so a multi-file
+model cannot load offline, and a node cannot be written for it without breaking "no network
+during a run" and "one data root".
+
+## Requirements
+
+1. **A node declaring a repository folder gets a read-only view in that layout** under the
+   data root, per runtime (decision taken: per runtime, as 003 says), built from the store's
+   files by hard links where the filesystem allows and copies where not, never a second
+   download. Weights are never bundled.
+2. **`ctx.snapshot(name)` gives the view's folder; `ctx.revision(name)` its commit**;
+   `ctx.file` is unchanged for single files.
+3. **`refs/main` points at the pinned commit**, so a library asking for "main" offline finds it.
+4. **The pin tool expands a repo folder** into per-file pins (size, sha256, format, `gated`)
+   and reports the repo's code files, so a node's `trust_remote_code` need is visible and
+   owned. Licences are shown, never used to block a run, and never hidden.
+5. **Removing a checkpoint removes its view** and nothing else; a view never outlives its
+   files (rule: deletes stay inside the root).
+6. **The view is rebuilt on a changed pin, never overwritten while a run reads it** (023's
+   "in use" guard covers a view as it covers a file).
+7. **No network during a run still holds**: a test library given the view and offline hubs
+   loads.
+
+## Acceptance criteria
+
+- [ ] AC1: `test_a_view_has_the_hub_layout` (`test_model_files.py`): for a test node with three
+  files in two subfolders, the view has `snapshots/<commit>/<paths>` and `refs/main` holding
+  the commit.
+- [ ] AC2: `test_a_view_costs_no_second_copy_where_links_work` (`test_model_files.py`): the
+  view's files are hard links of the store's (same inode), and a fallback case copies where
+  links are refused.
+- [ ] AC3: `test_snapshot_and_revision_reach_a_node` (`test_model_nodes.py`): a test node's
+  `load` gets the folder and the commit through `ctx`.
+- [ ] AC4: `test_pin_expands_a_repo_folder_and_reports_code` (`test_model_pin.py`): given a
+  fake hub listing, `models:pin` writes one pin per file with size, sha256 and `gated`, and
+  lists the `.py` files.
+- [ ] AC5: `test_removing_a_checkpoint_removes_its_view_only` (`test_model_files.py`): the
+  view and its links are gone, the other checkpoints' views and the person's own files
+  untouched.
+- [ ] AC6: `test_a_view_a_run_reads_is_not_rebuilt` (`test_model_runs.py`): while a run lists
+  it as read, a repin leaves it in place and the rebuild waits.
+- [ ] AC7: `test_an_offline_library_loads_from_the_view` (`test_model_nodes.py`, in a runtime
+  with a tiny hub-layout library, no network): the test library finds its config and weights
+  through the snapshot and `refs/main`, with `HF_HUB_OFFLINE` set.
+- [ ] AC8: `test_the_data_roots_layout_names_the_view` (`test_layout.py`, `test_footprint.py`):
+  `layout.py`, `app/main/paths.js` and `contracts/layout.json` agree on the view's path, and
+  nothing is written outside the root.
+
+## Design
+
+`oneframe/models/store.py` (the view builder beside the store's commit step), `models/pin.py`
+(folder expansion, code report), `models/runs.py` (reading list includes views), `layout.py` +
+`contracts/layout.json` + `app/main/paths.js` (one new path, the three held equal), `node/`
+(`ctx` gets `snapshot` and `revision`). Windows: hard links need NTFS; FAT32/exFAT chosen
+roots take the copy fallback. No change to the port types or the protocol, so no
+`contracts/protocol.json` entry unless the download offers list a folder (then one field,
+held by 018's generator).
+Risks: libraries that refuse a read-only tree; case-insensitive filesystems with two paths
+that differ in case (the pin tool refuses a repo it cannot lay out, naming the paths).
+
+## Tests
+
+- Added: the eight named, with a fake hub in `engine/tests/fixtures/`; `collected.txt` rewritten.
+- Removed: none
+- Renamed: none
+
+## Verification
+
+All eight run in `npm run engine:check`, in CI on Windows and Ubuntu (hard links on both; the
+copy fallback is a unit case). No hardware step.
+
+## Decisions taken
+
+- View per runtime and not one shared view: a runtime's library version decides what layout it
+  tolerates (003's own decision, kept).
+- Hard links with a copy fallback: saves disk on the common case, works everywhere.
+- The code report only reports; it never runs a repo's code at pin time.
+- Licences are shown and never hidden; they are not used to block a run. Weights are never
+  bundled.
+
+## Out of scope
+
+- TripoSR itself and its compiled extension (the M2 node spec, first; Hunyuan3D later). Import
+  of files a person already has, a store on another drive, and a queue (003's "with the UI"
+  part, M6).
+
+## Open questions (answered by the owner, 2026-12-05: as recommended)
+
+1. **Gated models.** A repo folder may include gated files needing a hub token; the token
+   part is parked by 003 "before any gated model". Answered: refuse a gated repo in this spec
+   with a clear message; the token spec comes before the first gated model, not now.
