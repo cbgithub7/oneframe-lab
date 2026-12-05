@@ -1,6 +1,6 @@
 # 024: The memory model's larger-of
 
-Status: approved
+Status: in progress ([PR #84](https://github.com/cbgithub7/oneframe-lab/pull/84))
 Owner approval: 2026-11-21, with 019 to 024 as one decision; every open question answered as recommended (2026-11-12)
 
 A small spec beside step 3c's five, from the [review of 2026-11-07](../../docs/reviews/2026-11-07.md),

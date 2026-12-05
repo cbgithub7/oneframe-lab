@@ -17,7 +17,7 @@ adds a test rewrites `engine/tests/collected.txt` with `node scripts/test-guard.
   `photo-24mp.jpg` there, by the filter the tool already uses, and none of the committed sizes;
   `.gitignore` gains `photo-*mp.jpg`; `specs/024-larger-of/bench/photo-16mp.json` and
   `photo-24mp.json`. `test_the_photo_tool_enlarges_to_megapixels` (AC4).
-- [ ] 3. **Docs and the PR.** nodes.md's memory model section (the form, when to use it, what is
+- [x] 3. **Docs and the PR.** nodes.md's memory model section (the form, when to use it, what is
   refused); the handoff (task 4 under "Waiting on a local session"; the open item on MoGe's peak
   stays until the refit lands); the full checks; `/code-review`; the PR, AC5 and AC6 pending
   hardware, the spec in progress.
