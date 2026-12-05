@@ -116,7 +116,10 @@ KINDS: dict[str, Kind] = {
     "graph": Kind(
         "The graph cannot run; `problems` says why.",
         reasons={
-            "busy": (True, "Too many runs are going; stop one, or wait for one to end."),
+            "busy": (
+                True,
+                "As many runs are going as can go at once; press Stop to end them, or wait for one to end.",
+            ),
             "newer_format": (False, "A newer version of the app saved it; it is left as it is."),
         },
     ),

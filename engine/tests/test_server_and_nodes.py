@@ -34,7 +34,7 @@ from oneframe.memory.estimate import Target
 from oneframe.processes import wait_gone
 from oneframe.registry import discover
 from oneframe.scheduler import Scheduler
-from oneframe.server import MAX_RUNS, Engine, Requests
+from oneframe.server import MAX_RUNS, Engine, Requests, _Going
 
 
 def test_importing_the_server_loads_no_numeric_or_model_library() -> None:
@@ -572,6 +572,10 @@ def test_runs_beyond_the_bound_are_refused(
     refused = call(engine, "graph.run", graph=_hold("test.hold", gates("over")))["error"]
     assert (refused["kind"], refused["reason"], refused["retry"]) == ("graph", "busy", True)
     assert f"{MAX_RUNS} runs are going" in refused["message"]
+    assert f"{refused['message']} {refused['next']}" == (  # the page shows the two as one line
+        "8 runs are going, which is as many as can go at once. "
+        "Press Stop to end them, or wait for one to end."
+    )
     stopped = call(engine, "run.stop")["result"]
     assert stopped["stopping"] and sorted(stopped["runs"]) == sorted(going)
     wait_until(
@@ -603,3 +607,23 @@ def test_a_stop_that_names_a_run_leaves_queued_runs(
     finally:
         let_go.set()
         requests.close()
+
+
+@pytest.mark.usefixtures("basic_nodes")
+def test_shutting_down_before_any_run_has_started(
+    tmp_path: Path, node_root: Path, make_engine: MakeEngine
+) -> None:
+    """The engine's close with no run, and with a run recorded whose thread never started (the
+    moment between the two, before they were recorded together): neither raises, and the process's
+    folder is let go of after (spec 023's fix-up)."""
+    idle = make_engine(tmp_path / "idle", [node_root], lambda _event: None)
+    idle.shutdown(5)
+    assert not idle.scratch.folder.exists(), "the process's folder was let go of"
+
+    engine = make_engine(tmp_path / "data", [node_root], lambda _event: None)
+    unstarted = threading.Thread(target=lambda: None, name="run-never-started", daemon=True)
+    stop = threading.Event()
+    engine._runs["unstarted"] = _Going(stop, set(), unstarted)
+    engine.shutdown(5)
+    assert stop.is_set(), "its stop was set like any other's"
+    assert not engine.scratch.folder.exists(), "the joins went on, and the folder was let go of"

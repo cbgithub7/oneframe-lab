@@ -205,7 +205,10 @@ run; without `run`, every run and every run still queued, and its answer lists t
 stops. A runtime any run uses is neither installed over nor removed, the files any run reads stay
 listed, and the engine's close stops them all. On the page, Run and Run to here stay enabled while
 a run goes; each card shows the newest run that named its step, so an older run's late events do
-not overwrite it; a queued card says what it waits for and behind what; Stop stops every run.
+not overwrite it (a run's place among them is the order Run was pressed, so a late `run.start`
+of an older run takes nothing back); a queued card says what it waits for and behind what; Stop
+stops every run, and reads "Stop all" while more than one goes. A refusal stays in the bar until
+the person's next action.
 
 `run.start` → per node: `node.cached` (the result at its own values), or `node.fit` (the device,
 precision, changes, needs, budgets and any warning: `slow`, `tried_anyway`, `unknown`) then
@@ -340,7 +343,7 @@ from `app/main/failures.js`, held to this table too, and the page receives every
 | `store` | `node_root_missing` | no | A folder of nodes is missing, so what its nodes pin is unknown. |
 | `store` | `os_refused` | yes | The system refused to rename or delete a file; it and its record were kept. |
 | `graph` |  | no | The graph cannot run; `problems` says why. |
-| `graph` | `busy` | yes | Too many runs are going; stop one, or wait for one to end. |
+| `graph` | `busy` | yes | As many runs are going as can go at once; press Stop to end them, or wait for one to end. |
 | `graph` | `newer_format` | no | A newer version of the app saved it; it is left as it is. |
 | `root` |  | no | The engine cannot use this data root; nothing under it was changed. |
 | `root` | `newer_layout` | no | A newer version of the app laid it out. |

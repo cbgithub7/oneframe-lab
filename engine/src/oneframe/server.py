@@ -351,17 +351,22 @@ class Engine:
                 release()
 
         thread = threading.Thread(target=work, name=f"run-{run_id}", daemon=True)
-        with self._lock:  # the run and its thread are recorded together, so shutdown sees both
+        # The run is recorded and its thread started together, so shutdown never finds a run whose
+        # thread it cannot join; the thread takes the lock only as it ends (release).
+        with self._lock:
             if len(self._runs) >= MAX_RUNS:
-                going = len(self._runs)
                 raise Failure(
-                    f"{going} runs are going, as many as can at once; stop one first.",
+                    f"{len(self._runs)} runs are going, which is as many as can go at once.",
                     "busy",
-                    "Stop a run, or wait for one to end.",
+                    "Press Stop to end them, or wait for one to end.",
                     "graph",
                 )
             self._runs[run_id] = _Going(stop, used, thread)
-        thread.start()
+            try:
+                thread.start()
+            except BaseException:  # no thread: no run either
+                del self._runs[run_id]
+                raise
         return {"run": run_id}
 
     def run_stop(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -472,7 +477,8 @@ class Engine:
         self.models.stop()
         deadline = time.monotonic() + timeout  # one budget for all, not one each
         for run in going:
-            run.thread.join(max(deadline - time.monotonic(), 0))
+            if run.thread.ident is not None:  # a thread never started has nothing to wait for
+                run.thread.join(max(deadline - time.monotonic(), 0))
         if self._install is not None:
             self._install.join(max(deadline - time.monotonic(), 0))
         self.models.shutdown(max(deadline - time.monotonic(), 0))
