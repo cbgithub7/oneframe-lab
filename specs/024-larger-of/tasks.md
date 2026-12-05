@@ -12,7 +12,7 @@ adds a test rewrites `engine/tests/collected.txt` with `node scripts/test-guard.
   `test_a_malformed_larger_of_is_refused_by_name` (AC2),
   `test_the_fit_keeps_the_quality_a_sum_would_give_up` (AC3), and a case of
   `test_ac1_each_mistake_is_named` for `outside_torch_mb`.
-- [ ] 2. **The photo tool and the bench graphs** (requirement 5).
+- [x] 2. **The photo tool and the bench graphs** (requirement 5).
   `photos.py <original> --megapixels 16 24 --out <folder>` writes `photo-16mp.jpg` and
   `photo-24mp.jpg` there, by the filter the tool already uses, and none of the committed sizes;
   `.gitignore` gains `photo-*mp.jpg`; `specs/024-larger-of/bench/photo-16mp.json` and
