@@ -6,8 +6,9 @@ what it needs in system memory and outside torch, the settings the engine may ch
 memory (speed-only first, then quality), the ones it may use when there is room, and how long a
 run takes. Every figure names its source; one nobody has measured is null, never guessed.
 
-A formula is a base plus terms, each a coefficient times a product of factors. It is a list of
-numbers to multiply, not a language: nothing is evaluated. See docs/nodes.md for how to write one.
+A formula is a base plus terms, each a coefficient times a product of factors, or the larger of
+several such parts. It is a list of numbers to multiply, not a language: nothing is evaluated. See
+docs/nodes.md for how to write one.
 """
 
 from __future__ import annotations
@@ -73,11 +74,15 @@ class Term:
 
 @dataclass(frozen=True)
 class Formula:
-    """`mb` plus each term; `mb` None means nobody has measured it, and the estimate is unknown."""
+    """`mb` plus each term; `mb` None means nobody has measured it, and the estimate is unknown.
+
+    With `larger_of` it is the largest of those parts instead, each a plain formula under the one
+    source, and its own `mb` and `terms` hold nothing. Only `estimate.evaluate` reads the form."""
 
     mb: float | None
     terms: tuple[Term, ...] = ()
     source: str = ""
+    larger_of: tuple[Formula, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -286,6 +291,39 @@ class _Reader:
             self.problem(f"{where} should be an object with mb, terms and a source")
             return None
         source = _source(row, f"memory.{where}", self.problems)
+        if "larger_of" in row:
+            return self.read_larger_of(row, where, source, terms=terms)
+        return self.read_plain(row, where, source, terms=terms)
+
+    def read_larger_of(self, row: dict[str, Any], where: str, source: str, *, terms: bool) -> Formula | None:
+        """A formula that is the larger of its parts, each read as a plain formula is, under the
+        formula's one source."""
+        if not terms:
+            self.problem(f"{where} is a number of MB, without larger_of")
+            return None
+        beside = [key for key in ("mb", "terms") if key in row]
+        if beside:
+            self.problem(
+                f"{where} has {' and '.join(beside)} beside larger_of (each part holds its own mb and terms)"
+            )
+        rows = row["larger_of"]
+        if not isinstance(rows, list) or len(rows) < 2:
+            self.problem(f"{where}.larger_of should list at least two parts, each with mb and terms")
+            rows = rows if isinstance(rows, list) else []
+        parts: list[Formula] = []
+        for i, part in enumerate(rows):
+            at = f"{where}.larger_of[{i}]"
+            if not isinstance(part, dict):
+                self.problem(f"{at} should be an object with mb and terms")
+            elif "larger_of" in part:
+                self.problem(f"{at} is itself a larger_of; a part is mb plus terms")
+            else:
+                parsed = self.read_plain(part, at, source, terms=True)
+                if parsed:
+                    parts.append(parsed)
+        return Formula(0.0, (), source, tuple(parts))
+
+    def read_plain(self, row: dict[str, Any], where: str, source: str, *, terms: bool) -> Formula | None:
         base = row.get("mb", 0)
         if base is not None and not number(base):
             self.problem(f"{where}.mb should be a number, or null if it is not known")

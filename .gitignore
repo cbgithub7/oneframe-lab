@@ -10,3 +10,5 @@ out/
 .DS_Store
 # A one-step write's temporary, left only when its process was killed outright (oneframe/files.py)
 .*.????????????.tmp
+# The bench's enlarged photos, made where they are measured (engine/tests/models/photos.py --megapixels)
+photo-*mp.jpg

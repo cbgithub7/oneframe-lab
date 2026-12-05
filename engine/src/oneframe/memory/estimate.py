@@ -122,7 +122,16 @@ def _factor(
 def evaluate(
     formula: Formula, model: MemoryModel, values: Mapping[str, Any], inputs: Inputs
 ) -> tuple[float | None, str]:
-    """A formula's MB, never below 0, or None with why it is not known."""
+    """A formula's MB, never below 0, or None with why it is not known. A larger-of is its largest
+    part, and not known when any part is not, for that part's reason."""
+    if formula.larger_of:
+        largest = 0.0
+        for part in formula.larger_of:
+            value, why = evaluate(part, model, values, inputs)
+            if value is None:
+                return None, why
+            largest = max(largest, value)
+        return largest, ""
     if formula.mb is None:
         return None, f"not measured ({formula.source})"
     total = formula.mb
