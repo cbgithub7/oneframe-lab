@@ -120,10 +120,12 @@ class _Tail:
         self._handle = None
         self._log = log
         if log is not None:
+            writing(log)  # before it exists: another run's prune never finds it unlisted
             try:
                 self._handle = log.open("a", encoding="utf-8")
-                writing(log)
             except OSError as exc:
+                written(log)
+                self._log = None
                 LOGGER.warning("could not open the step log %s: %s", log, exc)
 
     def __call__(self, line: str) -> None:
@@ -133,11 +135,13 @@ class _Tail:
             self._handle.flush()
 
     def close(self) -> None:
-        if self._handle is not None:
-            self._handle.close()
-            self._handle = None
-        if self._log is not None:
-            written(self._log)
+        try:
+            if self._handle is not None:
+                self._handle.close()
+                self._handle = None
+        finally:
+            if self._log is not None:
+                written(self._log)  # only once closed: a prune may take it from then on
 
 
 def _remove(folder: Path) -> None:

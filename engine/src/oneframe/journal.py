@@ -103,12 +103,13 @@ class Journal:
         self._written = 0
         self._full = False
         self._handle: TextIO | None = None
+        writing(self.path)  # before it exists: another run's prune never finds it unlisted
         try:
             folder.mkdir(parents=True, exist_ok=True)
             prune(folder, JOURNALS_KEEP - 1, JOURNALS_MAX_BYTES, "*.ndjson")
             self._handle = self.path.open("a", encoding="utf-8")
-            writing(self.path)
         except OSError as exc:
+            written(self.path)
             LOGGER.warning("could not start the journal %s: %s", self.path, exc)
             return
         self.write({"event": "journal", "format": JOURNAL_FORMAT, "what": what})
@@ -137,10 +138,12 @@ class Journal:
     def close(self) -> None:
         with self._lock:
             handle, self._handle = self._handle, None
-        written(self.path)
-        if handle is not None:
-            with contextlib.suppress(OSError):
-                handle.close()
+        try:
+            if handle is not None:
+                with contextlib.suppress(OSError):
+                    handle.close()
+        finally:
+            written(self.path)  # only once closed: a prune may take it from then on
 
     def wrap(self, emit: Emit) -> Emit:
         def journalled(event: dict[str, Any]) -> None:

@@ -5,6 +5,7 @@ environment variable, no path that names the user, and no hub token."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import threading
@@ -17,7 +18,7 @@ from conftest import NO_GPU, Events
 
 from oneframe import diagnose, journal
 from oneframe.cache import Cache
-from oneframe.executors import ProcessExecutor
+from oneframe.executors import ProcessExecutor, _Tail
 from oneframe.graph import Graph
 from oneframe.journal import Journal, prune
 from oneframe.layout import Layout
@@ -319,3 +320,63 @@ def test_a_journal_still_open_is_never_pruned(tmp_path: Path) -> None:
         going.close()
     os.utime(going.path, (1, 1))
     assert going.path in prune(folder, 1, 10**9, "*.ndjson"), "once closed, it is pruned like any other"
+
+
+class _ClosedLate:
+    """A file handle whose close first lets `before` run: another run's prune, at that moment."""
+
+    def __init__(self, handle: Any, before: Callable[[], None]) -> None:
+        self.handle, self.before = handle, before
+
+    def write(self, text: str) -> int:
+        return self.handle.write(text)
+
+    def flush(self) -> None:
+        self.handle.flush()
+
+    def close(self) -> None:
+        self.before()
+        self.handle.close()
+
+
+def test_a_journal_or_step_log_is_never_pruned_as_it_opens_or_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another run's prune in the moment a journal or a step log is created, and in the moment it
+    closes, finds it listed as open: it neither deletes it nor tries to (spec 023's fix-up)."""
+    caplog.set_level(logging.WARNING, logger="oneframe.journal")
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    pruned: list[Path] = []
+
+    def another_prune(path: Path) -> None:
+        os.utime(path, (1, 1))  # the oldest, with a newer one beside it: the first a prune takes
+        (folder / f"newer{path.suffix}").write_text("{}\n", encoding="utf-8")
+        pruned.extend(prune(folder, 1, 10**9, f"*{path.suffix}"))
+
+    opened = Path.open
+
+    def opening(self: Path, *args: Any, **kw: Any) -> Any:
+        handle = opened(self, *args, **kw)
+        if self.parent == folder and not self.name.startswith("newer"):
+            another_prune(self)  # created, and not yet written to
+        return handle
+
+    monkeypatch.setattr(Path, "open", opening)
+    going = Journal(folder, "run-long")
+    tail = _Tail(folder / "run-long-n.log")
+    monkeypatch.setattr(Path, "open", opened)
+    for path, owner in ((going.path, going), (folder / "run-long-n.log", tail)):
+        assert owner._handle is not None, path
+        late: Any = _ClosedLate(owner._handle, lambda path=path: another_prune(path))
+        owner._handle = late
+    going.close()
+    tail.close()
+
+    for path in (going.path, folder / "run-long-n.log"):
+        assert path.is_file() and path not in pruned, f"{path.name} was pruned while it was open"
+    tried = [r.getMessage() for r in caplog.records if "could not prune" in r.getMessage()]
+    assert not tried, f"a prune tried to delete an open file: {tried}"
+    for path in (going.path, folder / "run-long-n.log"):
+        os.utime(path, (1, 1))
+        assert path in prune(folder, 1, 10**9, f"*{path.suffix}"), "once closed, it is pruned like any other"
