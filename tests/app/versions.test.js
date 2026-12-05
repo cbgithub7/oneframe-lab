@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { compareVersions, engineUvPin, failureCount, judge, typesFollowNode, workflowUvProblems } from "../../scripts/check-versions.js";
+import { bundledNodeVersion, compareVersions, engineUvPin, failureCount, judge, nodeFollowsElectron, typesFollowNode, workflowUvProblems } from "../../scripts/check-versions.js";
 
 const now = Date.parse("2026-09-29T00:00:00Z");
 const daysAgo = (/** @type {number} */ n) => new Date(now - n * 86_400_000).toISOString();
@@ -35,6 +35,42 @@ test("on a pull request only broken rules fail, not pins behind their latest rel
   assert.equal(failureCount([behind, wrongPin], 1, false), 3);
   assert.equal(failureCount([behind, wrongPin], 1, true), 2, "the stray exception and the wrong pin, not the age");
   assert.equal(failureCount([behind], 0, true), 0);
+});
+
+test("Node follows the Electron bundle, and a newer LTS is not a rules-only failure", () => {
+  assert.equal(nodeFollowsElectron("24.22.2", ">=24.22.2", "24.22.2"), null);
+  assert.equal(judge({ pinned: "24.22.2", latest: "24.22.2", now }).status, "ok",
+    "pins that match the bundle are current even when a newer Node LTS exists");
+
+  const patch = nodeFollowsElectron("24.22.1", ">=24.22.1", "24.22.2");
+  assert.equal(patch?.status, "fail");
+  assert.equal(patch?.rule, true, "a pin behind the bundle fails a pull request");
+  const ahead = nodeFollowsElectron("26.14.0", ">=26.14.0", "24.22.2");
+  assert.equal(ahead?.status, "fail");
+  assert.equal(ahead?.rule, true, "a pin on a newer LTS than the bundle fails a pull request");
+  const engines = nodeFollowsElectron("24.22.2", ">=24.22.1", "24.22.2");
+  assert.equal(engines?.status, "fail");
+  assert.equal(engines?.rule, true, "engines.node must equal .node-version");
+  assert.equal(nodeFollowsElectron("24.22.2", ">=24.22.2", "")?.rule, true);
+  assert.equal(nodeFollowsElectron("24.22.2", ">=24.22.2", "  ")?.rule, true, "a missing bundle fails");
+
+  const ltsGap = judge({ pinned: "24.22.2", latest: "26.14.0", released: daysAgo(30), now });
+  assert.equal(ltsGap.status, "fail");
+  assert.notEqual(ltsGap.rule, true);
+  assert.equal(failureCount([ltsGap], 0, true), 0, "a Node-vs-LTS age gap is not a rules-only failure");
+  assert.equal(failureCount([patch, ahead, engines], 0, true), 3);
+});
+
+test("the bundled Node is read from the pinned Electron release, not the Node index", () => {
+  const releases = [
+    { version: "45.2.2", node: "24.22.1" },
+    { version: "45.2.3", node: "24.22.2" },
+    { version: "1.0.0", node: "v24.0.0" },
+  ];
+  assert.equal(bundledNodeVersion(releases, "45.2.3"), "24.22.2");
+  assert.equal(bundledNodeVersion(releases, "1.0.0"), "24.0.0");
+  assert.equal(bundledNodeVersion(releases, "45.9.9"), "");
+  assert.equal(bundledNodeVersion(null, "45.2.3"), "");
 });
 
 test("Node's types follow the Node the app runs on, never a newer major", () => {
