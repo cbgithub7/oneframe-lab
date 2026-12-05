@@ -36,9 +36,11 @@ READING_FORMAT = 1
 # The reason a node gives when several of its files are missing for different reasons: the one a
 # person must act on first.
 ORDER = ("changed", "downloading", "incomplete", "not_downloaded")
-# What this process's runs read, by list: each file with how many runs read it, under one lock.
+# What this process's runs read, by list: each file with how many runs read it, under one lock;
+# and a second lock that one writer of a list holds at a time.
 _LISTED: dict[Path, Counter[str]] = {}
 _LISTING = threading.Lock()
+_WRITING = threading.Lock()
 
 
 class FilesMissing(Failure):
@@ -182,34 +184,50 @@ def reading(folder: Path | None, shas: list[str]) -> Iterator[None]:
         return
     path, read = folder / READING, set(shas)
     with _LISTING:
-        listed = _LISTED.setdefault(path, Counter())
-        listed.update(read)
-        try:
-            write_json(path, {"format": READING_FORMAT, "sha256": sorted(listed)})
-        except BaseException:  # a run that cannot list what it reads does not start, nor stays listed
-            _unlisted(path, listed, read)
-            raise
+        _LISTED.setdefault(path, Counter()).update(read)
+    try:
+        _write_listed(path)
+    except BaseException:  # a run that cannot list what it reads does not start, nor stays listed
+        _unlisted(path, read)
+        raise
     try:
         yield
     finally:
-        with _LISTING:
-            _unlisted(path, listed, read)
+        _unlisted(path, read)
 
 
-def _unlisted(path: Path, listed: Counter[str], read: set[str]) -> None:
-    """One run's files taken off the process's list, under `_LISTING`: the list written again, or
-    gone with the last run. A list that cannot be written again is logged, never the run's failure."""
-    listed.subtract(read)
-    for sha in [sha for sha, runs in listed.items() if runs <= 0]:
-        del listed[sha]
+def _unlisted(path: Path, read: set[str]) -> None:
+    """One run's files taken off the process's list: the list written again, or emptied with the
+    last run. A list that cannot be written again is logged, never the run's failure."""
+    with _LISTING:
+        listed = _LISTED.get(path, Counter())
+        listed.subtract(read)
+        for sha in [sha for sha, runs in listed.items() if runs <= 0]:
+            del listed[sha]
+        if not listed:
+            _LISTED.pop(path, None)
     try:
-        if listed:
-            write_json(path, {"format": READING_FORMAT, "sha256": sorted(listed)})
-            return
-        del _LISTED[path]
-        path.unlink(missing_ok=True)
+        _write_listed(path)
     except OSError as exc:
         LOGGER.warning("could not write the list of files this process reads, %s: %s", path, exc)
+
+
+def _write_listed(path: Path) -> None:
+    """Write what this process's runs read now, one writer at a time and outside `_LISTING`, so a
+    write that waits for a held file (write_json retries for MOVE_WAIT_S on Windows) never holds up
+    another run's count. Each writer reads the count as it writes, so the last write is the newest.
+    With nothing read, the list goes; a list that will not go (a reader holds it on Windows) is
+    written empty instead, so it never names a file after every run has ended."""
+    with _WRITING:
+        with _LISTING:
+            shas = sorted(_LISTED.get(path, ()))
+        if shas:
+            write_json(path, {"format": READING_FORMAT, "sha256": shas})
+            return
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            write_json(path, {"format": READING_FORMAT, "sha256": []})
 
 
 def in_use(layout: Layout) -> set[str]:

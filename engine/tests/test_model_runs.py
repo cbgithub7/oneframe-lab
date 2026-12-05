@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 import sys
 import threading
@@ -21,9 +22,11 @@ from fixtures.store import put, sha, url_file
 
 from oneframe import bench_fit
 from oneframe.cache import Cache
+from oneframe.files import write_json
 from oneframe.graph import Graph
 from oneframe.layout import Layout
-from oneframe.models.runs import READING, in_use
+from oneframe.models import runs
+from oneframe.models.runs import READING, READING_FORMAT, in_use, reading
 from oneframe.models.store import Store
 from oneframe.registry import discover
 from oneframe.runtimes.manager import Runtimes
@@ -396,3 +399,48 @@ def test_a_file_any_run_reads_is_not_removed(
         assert [e["kind"] for e in events.of("node.failed")] == ["files", "files"]
     finally:
         scratch.release()
+
+
+def test_a_list_of_what_is_read_that_will_not_go_is_written_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """On Windows a reader (another process's in_use) can hold reading.json as the last run ends,
+    so it cannot be deleted: it is written empty instead, and never names a file once every run has
+    ended. When even that fails, it is logged, the run ends as it would, and nothing is left counted
+    (spec 023's fix-up)."""
+    folder = tmp_path / "tmp" / "1"
+    folder.mkdir(parents=True)
+    listed = folder / READING
+    unlink = Path.unlink
+
+    def held(self: Path, missing_ok: bool = False) -> None:
+        if self == listed:
+            raise PermissionError(13, "held by a reader", str(self))
+        unlink(self, missing_ok=missing_ok)
+
+    def shas() -> list[str]:
+        return json.loads(listed.read_text(encoding="utf-8"))["sha256"]
+
+    monkeypatch.setattr(Path, "unlink", held)
+    with reading(folder, ["a", "b"]):
+        with reading(folder, ["b", "c"]):
+            assert shas() == ["a", "b", "c"]
+        assert shas() == ["a", "b"], "b is still read by the first run"
+    assert json.loads(listed.read_text(encoding="utf-8")) == {"format": READING_FORMAT, "sha256": []}
+    assert listed not in runs._LISTED
+
+    def nothing_written(path: Path, data: dict[str, Any], **kw: Any) -> None:
+        if path == listed and not data["sha256"]:
+            raise OSError("the disk is full")
+        write_json(path, data, **kw)
+
+    monkeypatch.setattr(runs, "write_json", nothing_written)
+    caplog.set_level(logging.WARNING, logger="oneframe.models.runs")
+    with reading(folder, ["d"]):
+        assert shas() == ["d"]
+    assert any("could not write the list" in r.getMessage() for r in caplog.records)
+    assert listed not in runs._LISTED, "nothing is left counted"
+    monkeypatch.undo()
+    with reading(folder, ["e"]):
+        assert shas() == ["e"], "the next run lists what it reads, and only that"
+    assert not listed.exists()
