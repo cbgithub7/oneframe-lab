@@ -138,6 +138,17 @@ A cloud session cannot run any of it; the PR marks AC5 and AC6 "pending hardware
   megabytes, and anyone with the original can make them again.
 - The full photo is held out again, as in spec 005's AC7, with the 24 MP one: a figure is only
   checked on a photo it was not fitted on.
+- A part needs no `source`, and one written in a part is not read: one `source` covers the
+  formula, and a formula's reader has never refused a key it does not know.
+- A larger-of `Formula` holds its parts beside an `mb` of 0 and no terms: only `evaluate` reads a
+  formula's form, so nothing else can mistake it for a plain one.
+- `larger_of` on `outside_torch_mb` is one problem and its parts are not read: none could be kept.
+- The case for `outside_torch_mb` is one of `test_ac1_each_mistake_is_named` (`test_memory.py`),
+  beside the case for its terms: those are the tests that read a memory model through a manifest.
+- `--megapixels` gives the size asked, so a size below the photo's makes it smaller, and `--out`
+  names the folder for the committed sizes too: one meaning each, with nothing to refuse.
+- The bench graphs' titles name spec 024 and their photo, where spec 005's say "the full photo":
+  a title naming another photo would mislead whoever reads the graph.
 
 ## Out of scope
 

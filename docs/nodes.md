@@ -256,6 +256,32 @@ graph left alone: speed-only ones first, quality last, and it says which it chan
   settings, or a URL. A figure nobody has measured is `null`, with a source saying so, never a
   guess. An estimate that cannot be worked out is "unknown", and the node runs at its values.
 
+**The larger of several parts** ([spec 024](../specs/024-larger-of/spec.md)). A peak is not always
+a sum: a model may need one amount that grows with a setting and another that grows with the photo,
+and peak at whichever is larger. `working`, `weights_on_device` and `system_mb` may then be written
+as parts, each `mb` plus terms as above, beside the formula's one `source`:
+
+```json
+"working": {
+  "larger_of": [
+    { "mb": 100, "terms": [ { "coef": 0.00025, "of": ["resolution", "resolution", "bytes"] } ] },
+    { "mb": 50, "terms": [ { "coef": 0.00007, "of": ["image.pixels"] } ] }
+  ],
+  "source": "measured with bench:fit on <card>, at three settings and three photo sizes"
+}
+```
+
+Its value is the largest part's, and it is unknown when any part is (a part's `mb` is `null`, or an
+input it reads does not say its size), for that part's reason. Use it when the runs show it: at
+some settings the peak follows one factor and at others another, so a sum that covers every peak
+comes out well above them, more so as both grow, and the fit gives up quality the machine could
+have kept. Fit each part as the smallest line over the peaks where that part is the larger. Where
+the needs do add up, a plain formula is the right one. Refused, each named with its formula:
+fewer than two parts; a part that is itself a `larger_of` (there is one level); `mb` or `terms`
+beside `larger_of`; and `larger_of` on `outside_torch_mb`, which is a number. A part needs no
+`source`, and one written in a part is not read. Changing a formula's form changes the model, so
+what a machine learned about the node starts over, as after any change to it.
+
 A bad model is refused with every problem named. A node without one is not fitted, but a runtime
 node still runs within a budget and under a cap. Each machine corrects a node's estimate from the
 peaks its own runs measure (`<data>/memory/learned.json`, cleared by `nodes.forget`).
