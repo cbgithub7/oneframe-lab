@@ -10,7 +10,10 @@ import { fileURLToPath } from "node:url";
 import { formModel, readControl } from "../../app/renderer/form.js";
 import { feeds, isSet, openGraph, resetParam, setParam } from "../../app/renderer/graph-model.js";
 import { readNpz } from "../../app/renderer/npz.js";
-import { KINDS, going, held, jobView, offerFor, refused, runView, started, starting } from "../../app/renderer/run-view.js";
+import {
+  KINDS, REFUSALS, failureText, going, held, jobView, offerFor, refused, runView, slotText, started, starting, statusLine,
+  stopLabel, stopping,
+} from "../../app/renderer/run-view.js";
 import { REPO_ROOT } from "../../app/main/paths.js";
 
 /** @typedef {import("../../app/protocol.js").Page.Manifest} Manifest */
@@ -278,6 +281,112 @@ test("a newer run's state is not overwritten by an older run's events", () => {
   assert.deepEqual([state.pending, state.cards.wait], [0, before.cards.wait]);
   state = runView(state, { event: "run.start", run: "stranger", order: ["wait"], notes: [] });
   assert.equal(state.cards.wait.phase, "done", "a run this page did not start is not followed");
+
+  // Two presses, both answered, whose run.starts come the other way round: each run's place is its
+  // press's, so the older run's late run.start takes back neither a shared card nor the bar.
+  let late = starting(starting());
+  late = started(late, "old");
+  late = started(late, "new");
+  assert.deepEqual(late.expected, ["old", "new"]);
+  late = runView(late, { event: "run.start", run: "new", order: ["photo", "quick"], notes: [] });
+  late = runView(late, { event: "node.cached", run: "new", step: "photo", node: "x.y", key: "k", outputs: { depth } });
+  late = runView(late, { event: "run.start", run: "old", order: ["photo", "wait"], notes: [] });
+  assert.deepEqual([late.owner.photo, late.owner.wait, late.owner.quick], ["new", "old", "new"], "the shared card stays the newer run's");
+  assert.equal(late.cards.photo.phase, "cached", "the older run's run.start did not put it back to waiting");
+  assert.equal(late.run, "new", "the bar still follows the newer run");
+  assert.deepEqual([late.pending, late.expected], [0, []]);
+  late = runView(late, { event: "node.done", run: "new", step: "photo", node: "x.y", key: "k2", attempt: 1, seconds: 2,
+    peak_vram_mb: null, peak_reserved_mb: null, peak_ram_mb: null, made_with: {}, outputs: { depth } });
+  assert.equal(late.cards.photo.seconds, 2, "the newer run's later events for the shared card are shown");
+  late = runView(late, { event: "node.failed", run: "old", step: "photo", node: "x.y", kind: "node", message: "late", retry: false });
+  assert.equal(late.cards.photo.phase, "done", "the older run's are not");
+  late = runView(late, { event: "node.failed", run: "new", step: "quick", node: "x.y", kind: "node", message: "It broke.", retry: true });
+  late = runView(late, { event: "run.failed", run: "new", kind: "node", message: "It broke.", retry: true, step: "quick", failed: ["quick"], skipped: [] });
+  late = runView(late, done("old", "wait"));
+  late = runView(late, { event: "run.done", run: "old", outputs: { photo: { depth }, wait: { depth } } });
+  assert.ok(!going(late));
+  assert.deepEqual([late.ended, late.failure?.message], ["failed", "It broke."], "the newer run's ending is the one the bar keeps");
+  assert.equal(statusLine(late)?.text, "The run ended with a failure: It broke.");
+  assert.equal(late.cards.wait.phase, "done");
+});
+
+test("the bar says what the runs do, and Stop says what it stops", () => {
+  // Spec 023's fix-up: "Starting another run…" until that run's run.start (not its answer); how
+  // many runs go; "Stop all" while more than one goes or starts; and, once several were stopped,
+  // "The runs were stopped."
+  let state = starting();
+  assert.deepEqual(statusLine(state), { state: "running", text: "Starting the run…" });
+  assert.equal(stopLabel(state), "Stop");
+  state = runView(started(state, "a"), { event: "run.start", run: "a", order: ["one"], notes: [] });
+  assert.deepEqual([statusLine(state)?.text, stopLabel(state)], ["Running…", "Stop"]);
+
+  state = starting(state);
+  assert.deepEqual([statusLine(state)?.text, stopLabel(state)], ["Starting another run…", "Stop all"]);
+  state = started(state, "b");
+  assert.equal(statusLine(state)?.text, "Starting another run…", "the answer is not the run's start");
+  state = runView(state, { event: "run.start", run: "b", order: ["two"], notes: [] });
+  assert.deepEqual([statusLine(state)?.text, stopLabel(state)], ["2 runs are going…", "Stop all"]);
+
+  state = stopping(state);
+  assert.deepEqual(statusLine(state), { state: "running", text: "Stopping…" });
+  state = runView(state, { event: "run.stopped", run: "a", step: "one" });
+  assert.deepEqual([statusLine(state)?.text, stopLabel(state)], ["Stopping…", "Stop"]);
+  state = runView(state, { event: "run.stopped", run: "b", step: "two" });
+  assert.deepEqual(statusLine(state), { state: "", text: "The runs were stopped." });
+
+  state = runView(started(starting(state), "c"), { event: "run.start", run: "c", order: ["one"], notes: [] });
+  state = runView(stopping(state), { event: "run.stopped", run: "c", step: "one" });
+  assert.equal(statusLine(state)?.text, "The run was stopped.", "one run stopped is one run");
+  state = runView(started(starting(state), "d"), { event: "run.start", run: "d", order: ["one"], notes: [] });
+  state = runView(state, { event: "run.done", run: "d", outputs: {} });
+  assert.deepEqual(statusLine(state), { state: "ready", text: "The run is done." });
+});
+
+test("a refusal stays in the bar until the person acts", () => {
+  // Every refusal the bar can show: the page's own, and the engine's (a ninth run's, a bad graph's,
+  // any request's). Whatever the runs do meanwhile (another run starting, its steps, its ending, a
+  // stop), the bar keeps it; the person's next action (the page's `acted`, which leaves no notice)
+  // brings back what the runs do.
+  const ninth = { kind: "graph", reason: "busy", message: "8 runs are going, which is as many as can go at once.",
+    next: "Press Stop to end them, or wait for one to end.", retry: true };
+  const words = [
+    failureText(ninth),
+    REFUSALS.notStarted,
+    REFUSALS.noName,
+    failureText({ kind: "graph", message: "The graph has problems.", next: "Fix them, then run again.", retry: false }),
+    failureText({ kind: "runtime", reason: "in_use", message: "Run abc is using torch; stop it before removing the runtime.", retry: true }),
+  ];
+  assert.equal(words[0], "8 runs are going, which is as many as can go at once. Press Stop to end them, or wait for one to end.");
+  for (const text of words) {
+    const notice = { state: "failed", text };
+    let state = runView(started(starting(), "a"), { event: "run.start", run: "a", order: ["one", "two"], notes: [] });
+    /** @type {import("../../app/protocol.js").Page.Event[]} */
+    const later = [
+      { event: "node.start", run: "a", step: "one", node: "x.y", where: "engine", key: "k", attempt: 1 },
+      { event: "progress", run: "a", step: "one", stage: "wait", done: 1, total: 2, what: "seconds" },
+      { event: "run.start", run: "b", order: ["two"], notes: [] },
+      { event: "node.queued", run: "b", step: "two", node: "x.y", device: "engine", behind: { run: "a", step: "one" } },
+      { event: "run.stopped", run: "b", step: "two" },
+      { event: "run.done", run: "a", outputs: {} },
+    ];
+    state = started(starting(state), "b");
+    for (const event of later) {
+      state = runView(state, event);
+      assert.deepEqual(statusLine(state, notice), notice, `${text}: kept after ${event.event}`);
+    }
+    state = stopping(state);
+    assert.deepEqual(statusLine(state, notice), notice, `${text}: kept after a stop`);
+    assert.equal(statusLine(state, null)?.text, "The run was stopped.", "the person acted: the bar says how the newest run ended");
+  }
+});
+
+test("a queued card names the card it waits for from 1", () => {
+  const behind = { run: "a", step: "depth" };
+  assert.equal(slotText({ device: "cuda", card: 0, behind }), "card 1", "card 0 is a card, the first");
+  assert.equal(slotText({ device: "cuda", card: 1, behind }), "card 2");
+  assert.equal(slotText({ device: "cuda", behind }), "the card");
+  assert.equal(slotText({ device: "cpu", behind }), "the processor");
+  assert.equal(slotText({ device: "engine", behind }), "the engine");
 });
 
 test("every viewer is for a port type that exists", () => {

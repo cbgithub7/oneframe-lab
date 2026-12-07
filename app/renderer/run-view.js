@@ -27,10 +27,14 @@
  * @typedef {"done" | "failed" | "stopped" | null} Ended
  * @typedef {{ ended: Ended, failure?: Failure }} RunEnd
  * @typedef {{ run: string | null, pending: number, expected: string[], runs: Record<string, RunEnd>,
- *   owner: Record<string, string>, cards: Record<string, Card>, ended: Ended, failure?: Failure }} RunState
+ *   seq: Record<string, number>, accepted: number, owner: Record<string, string>, cards: Record<string, Card>,
+ *   ended: Ended, failure?: Failure, stopping: number }} RunState
  *   Every run this page started (spec 023): `run` the newest, whose ending `ended` and `failure`
  *   say; `pending` the presses whose run has not started; `expected` the runs the engine answered
- *   whose run.start has not come; `owner` the run each card shows, the newest that named its step.
+ *   whose run.start has not come; `seq` each run's place in the order Run was pressed, `accepted`
+ *   how many places are given; `owner` the run each card shows, the newest that named its step;
+ *   `stopping` how many runs were going or starting when Stop was last pressed (0: not since a press).
+ * @typedef {{ state: string, text: string }} Line the bar's words and their state (`data-state`)
  */
 
 /**
@@ -71,7 +75,7 @@ export function offerFor(failure) {
 
 /** No run yet. @returns {RunState} */
 export function idle() {
-  return { run: null, pending: 0, expected: [], runs: {}, owner: {}, cards: {}, ended: null };
+  return { run: null, pending: 0, expected: [], runs: {}, seq: {}, accepted: 0, owner: {}, cards: {}, ended: null, stopping: 0 };
 }
 
 /**
@@ -115,17 +119,78 @@ function keptEarlier(state) {
  * @param {RunState} [state] @returns {RunState}
  */
 export function starting(state = idle()) {
-  return { ...state, cards: keptEarlier(state), pending: state.pending + 1 };
+  return { ...state, cards: keptEarlier(state), pending: state.pending + 1, stopping: 0 };
 }
 
 /**
  * The engine answered a press with its run's id: its run.start is this page's, should it come
- * after the answer.
+ * after the answer. The engine answers presses in the order they were made, so the run takes the
+ * next place in that order.
  * @param {RunState} state @param {string} run @returns {RunState}
  */
 export function started(state, run) {
-  if (run in state.runs || state.pending === 0) return state; // its run.start came first
-  return { ...state, pending: state.pending - 1, expected: [...state.expected, run] };
+  if (run in state.runs || state.pending === 0) return state; // its run.start came first, and took its place
+  const accepted = state.accepted + 1;
+  return { ...state, pending: state.pending - 1, expected: [...state.expected, run], seq: { ...state.seq, [run]: accepted }, accepted };
+}
+
+/**
+ * Stop was pressed: it stops every run this page started, and those about to start.
+ * @param {RunState} state @returns {RunState}
+ */
+export function stopping(state) {
+  return { ...state, stopping: live(state) + state.pending + state.expected.length };
+}
+
+/** How many runs this page started are going. @param {RunState} state */
+const live = (state) => Object.values(state.runs).filter((r) => r.ended === null).length;
+
+/**
+ * The page's own refusals, which the bar keeps until the person acts again, as it keeps the
+ * engine's (a ninth run, say: "8 runs are going, which is as many as can go at once. Press Stop
+ * to end them, or wait for one to end.").
+ */
+export const REFUSALS = Object.freeze({
+  notStarted: "The run was not started.",
+  noName: "Give the graph a name to save it under.",
+});
+
+/** A failure as one line: its message and what to do. @param {Partial<Failure> | undefined} failure */
+export const failureText = (failure) => [failure?.message, failure?.next].filter(Boolean).join(" ");
+
+/**
+ * What the bar says, in words: a `notice` (a refusal, or what the person's last action did) until
+ * the person acts again, whatever the runs do meanwhile; else what the runs do; else nothing.
+ * @param {RunState} state @param {Line | null} [notice] @returns {Line | null}
+ */
+export function statusLine(state, notice = null) {
+  if (notice) return notice;
+  const runs = live(state);
+  const presses = state.pending + state.expected.length;
+  if (state.stopping > 0 && going(state)) return { state: "running", text: "Stopping…" };
+  if (presses > 0) return { state: "running", text: runs > 0 || presses > 1 ? "Starting another run…" : "Starting the run…" };
+  if (runs > 1) return { state: "running", text: `${runs} runs are going…` };
+  if (runs === 1) return { state: "running", text: "Running…" };
+  if (state.ended === "done") return { state: "ready", text: "The run is done." };
+  if (state.ended === "stopped") return { state: "", text: state.stopping > 1 ? "The runs were stopped." : "The run was stopped." };
+  if (state.ended === "failed") return { state: "failed", text: `The run ended with a failure: ${failureText(state.failure)}` };
+  return null;
+}
+
+/** The Stop button's words: "Stop all" while more than one run goes or is starting. @param {RunState} state */
+export function stopLabel(state) {
+  return live(state) + state.pending + state.expected.length > 1 ? "Stop all" : "Stop";
+}
+
+/**
+ * What a device's slot is called, in words: a card by its number, counted from 1.
+ * @param {Queued} queued
+ */
+export function slotText(queued) {
+  if (queued.device === "cuda") return queued.card !== undefined ? `card ${queued.card + 1}` : "the card";
+  if (queued.device === "cpu") return "the processor";
+  if (queued.device === "engine") return "the engine";
+  return String(queued.device);
 }
 
 /**
@@ -192,15 +257,28 @@ export function runView(state, event) {
     const expected = state.expected.includes(event.run);
     if (!(expected || event.run in state.runs || state.pending > 0)) return state;
     const pending = expected || event.run in state.runs ? state.pending : state.pending - 1;
+    // Its place in the order Run was pressed: the answer gave it, or, come first, it takes the next.
+    let { seq, accepted } = state;
+    if (seq[event.run] === undefined) {
+      accepted += 1;
+      seq = { ...seq, [event.run]: accepted };
+    }
+    const place = seq[event.run];
+    /** Whether this run is newer than `other`, by the order Run was pressed. @param {string | null | undefined} other */
+    const newer = (other) => other === undefined || other === null || other === event.run || (seq[other] ?? 0) < place;
     const runs = { ...state.runs, [event.run]: { ended: /** @type {Ended} */ (null) } };
+    // It takes only the cards no newer run holds: a late run.start of an older run takes nothing back.
+    const taken = event.order.filter((step) => newer(state.owner[step]));
     const owner = { ...state.owner };
-    for (const step of event.order) owner[step] = event.run;
+    for (const step of taken) owner[step] = event.run;
     // Only the cards the run holds start again (spec 022); the others keep what they showed, as
     // from an earlier run unless a run still going holds them.
     const cards = keptEarlier({ ...state, runs, owner });
-    for (const step of event.order) cards[step] = { phase: "waiting" };
+    for (const step of taken) cards[step] = { phase: "waiting" };
     const left = state.expected.filter((run) => run !== event.run);
-    return { ...state, run: event.run, pending, expected: left, runs, owner, cards, ended: null, failure: undefined };
+    const moved = { ...state, pending, expected: left, runs, seq, accepted, owner, cards };
+    // The bar follows the newest run.
+    return newer(state.run) ? { ...moved, run: event.run, ended: null, failure: undefined } : moved;
   }
   if (!(event.run in state.runs)) return state;
   const cards = { ...state.cards };

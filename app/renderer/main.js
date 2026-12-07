@@ -10,7 +10,10 @@ import {
   addNode, connect, emptyGraph, feeds, forEngine, isShown, nameFile, openGraph, portsOf, removeEdge,
   removeNode, resetParam, setParam, showItem, showPane, splitRef, typeName,
 } from "./graph-model.js";
-import { cleared, going, held, idle, jobView, refused, runView, started, starting } from "./run-view.js";
+import {
+  REFUSALS, cleared, failureText, going, held, idle, jobView, refused, runView, slotText, started, starting, statusLine,
+  stopLabel, stopping,
+} from "./run-view.js";
 import { showValue, valueUrl } from "./viewer.js";
 
 /** @typedef {import("../protocol.js").Page.Manifest} Manifest */
@@ -49,8 +52,9 @@ const ui = {
  * @type {{ ready: boolean, manifests: Map<string, Manifest>, graphs: GraphSummary[], name: string,
  *   graph: Graph | null, run: import("./run-view.js").RunState, jobs: Record<string, Job>,
  *   waits: Record<string, string>, connecting: { ref: string, side: string, graph: Connection[], add: Connection[] } | null,
- *   problems: Record<string, string[]>, upto: string[] | undefined }}
+ *   problems: Record<string, string[]>, upto: string[] | undefined, notice: import("./run-view.js").Line | null }}
  * `upto`: the steps the last run was for, which Run again asks for again; none for the whole graph.
+ * `notice`: what the bar says until the person acts again (a refusal, or what their action did).
  */
 const state = {
   ready: false,
@@ -65,6 +69,7 @@ const state = {
   connecting: null,
   problems: {},
   upto: undefined,
+  notice: null,
 };
 
 /**
@@ -90,8 +95,26 @@ function say(element, state, text) {
   element.textContent = text;
 }
 
-/** A failure as one line: its message and what to do. @param {Partial<Failure> | undefined} failure */
-const failureText = (failure) => [failure?.message, failure?.next].filter(Boolean).join(" ");
+/**
+ * Say something in the bar that stays until the person's next action: no run's event, timer or
+ * other run's update takes it away (`acted` does).
+ * @param {string} kind its `data-state` @param {string} text
+ */
+function tell(kind, text) {
+  state.notice = { state: kind, text };
+  say(ui.runStatus, kind, text);
+}
+
+/**
+ * The person acted (pressed a button, changed a control, submitted the bar): what the bar was
+ * telling them goes, and it says what the runs do again. Listened for before the action's own
+ * handler, so a refusal the action brings stays.
+ */
+function acted() {
+  if (!state.notice) return;
+  state.notice = null;
+  renderBar();
+}
 
 /**
  * Ask the engine; a failure is shown in the run's status line and answered null.
@@ -107,7 +130,7 @@ async function ask(method, params) {
     return /** @type {any} */ (answer);
   } catch (error) {
     const failure = /** @type {Failure} */ (error);
-    say(ui.runStatus, "failed", failureText(failure) || String(error));
+    tell("failed", failureText(failure) || String(error));
     throw failure;
   }
 }
@@ -152,7 +175,7 @@ async function listGraphs() {
   ui.pick.replaceChildren(...options);
   ui.pick.value = listed.graphs.some((g) => g.name === state.name) ? state.name : "";
   const broken = Object.entries(listed.problems);
-  if (broken.length) say(ui.runStatus, "warn", broken.map(([file, list]) => `${file}: ${list.join("; ")}`).join(" "));
+  if (broken.length) tell("warn", broken.map(([file, list]) => `${file}: ${list.join("; ")}`).join(" "));
 }
 
 /** @param {string} name */
@@ -168,7 +191,6 @@ async function openNamed(name) {
   clearPanes();
   edit(openGraph(got.graph));
   ui.pick.value = got.name;
-  say(ui.runStatus, "", "");
 }
 
 function newGraph() {
@@ -187,7 +209,7 @@ async function save() {
   if (!state.graph) return;
   const name = ui.name.value.trim();
   if (!name) {
-    say(ui.runStatus, "failed", "Give the graph a name to save it under.");
+    tell("failed", REFUSALS.noName);
     ui.name.focus();
     return;
   }
@@ -197,7 +219,7 @@ async function save() {
   if (!saved) return;
   state.name = saved.name;
   state.graph = openGraph(graph);
-  say(ui.runStatus, "ready", `Saved as ${saved.name}.`);
+  tell("ready", `Saved as ${saved.name}.`);
   await listGraphs();
 }
 
@@ -223,13 +245,14 @@ async function run(upto) {
     state.run = refused(state.run, before);
     state.upto = was;
   };
-  say(ui.runStatus, "running", "Starting the run…");
-  render();
+  render(); // the bar says the run is starting until its run.start comes
   try {
     const answer = await ask("graph.run", { graph: forEngine(graph), ...(upto ? { upto } : {}) });
     if (!answer) {
       notStarted();
-      say(ui.runStatus, "", "The run was not started.");
+      // Taken off the engine's queue: by the person's Stop, which the bar's words cover, or by the
+      // engine's close.
+      if (!state.run.stopping) tell("", REFUSALS.notStarted);
     } else {
       // The answer may come before its run.start: that run is this page's to follow.
       state.run = started(state.run, answer.run);
@@ -253,8 +276,9 @@ function again(step) {
 
 /** Stop every run this page started, and every one still queued (spec 023). */
 async function stop() {
+  state.run = stopping(state.run);
+  renderBar();
   ui.stop.disabled = true;
-  say(ui.runStatus, "running", "Stopping…");
   await ask("run.stop", {}).catch(() => {});
 }
 
@@ -506,14 +530,6 @@ function itemsText(card) {
   return `${n} ${n === 1 ? "item" : "items"}`;
 }
 
-/** What a device's slot is called, in words. @param {import("./run-view.js").Queued} queued */
-function slotText(queued) {
-  if (queued.device === "cuda") return queued.card ? `card ${queued.card + 1}` : "the card";
-  if (queued.device === "cpu") return "the processor";
-  if (queued.device === "engine") return "the engine";
-  return String(queued.device);
-}
-
 /**
  * What a queued card waits for and behind what, in words (spec 023): "Queued for the card, behind
  * Depth (another run)".
@@ -740,13 +756,10 @@ function renderBar() {
   ui.run.disabled = !canRun();
   for (const button of ui.cards.querySelectorAll("button.run-to")) /** @type {HTMLButtonElement} */ (button).disabled = !canRun();
   ui.stop.disabled = !running;
+  ui.stop.textContent = stopLabel(state.run);
   ui.save.disabled = !state.ready || !state.graph;
-  const runs = Object.values(state.run.runs).filter((r) => r.ended === null).length;
-  if (runs > 1) say(ui.runStatus, "running", `${runs} runs are going…`);
-  else if (running) say(ui.runStatus, "running", "Running…");
-  else if (state.run.ended === "done") say(ui.runStatus, "ready", "The run is done.");
-  else if (state.run.ended === "stopped") say(ui.runStatus, "", "The run was stopped.");
-  else if (state.run.ended === "failed") say(ui.runStatus, "failed", `The run ended with a failure: ${failureText(state.run.failure)}`);
+  const line = statusLine(state.run, state.notice);
+  say(ui.runStatus, line?.state ?? "", line?.text ?? "");
 }
 
 /** Focus an element by id once the page is drawn again, so the keyboard keeps its place. @param {string} id */
@@ -839,6 +852,11 @@ ui.pick.addEventListener("change", () => {
 ui.fresh.addEventListener("click", newGraph);
 ui.run.addEventListener("click", () => run());
 ui.stop.addEventListener("click", () => stop());
+// The person's actions, heard before their own handlers: each ends what the bar was telling them.
+document.addEventListener("click", (event) => {
+  if (event.target instanceof Element && event.target.closest("button")) acted();
+}, true);
+for (const kind of ["change", "submit"]) document.addEventListener(kind, acted, true);
 
 api.onEvent(onEvent);
 
