@@ -27,3 +27,9 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
 - [x] 7. **Docs and the end.** architecture.md (Events: `node.queued`, several runs; the server;
   the failures table), the handoff, the local step under "Waiting on a local session"; the full
   checks; `/code-review`; the spec marked done in the PR.
+- [x] 8. **The PR's review, fixed.** A late run.start of an older run takes no card or bar back
+  (runs in press order); a stopped step never takes a slot or a key; a reading list that will not
+  go is written empty; journals and step logs listed open before they exist and until closed;
+  shutdown joins only started runs; the ninth run's words, "Stop all", "Starting another run…" to
+  its run.start, "The runs were stopped.", and refusals that stay until the person acts; card 0
+  is "card 1"; `Slots.held` gone. Each with a test that fails without it.

@@ -119,7 +119,17 @@ Risks:
 - Added: the tests the criteria name; in `test_server_and_nodes.py`,
   `test_runs_beyond_the_bound_are_refused`, which holds requirement 7, and
   `test_a_stop_that_names_a_run_leaves_queued_runs`; "a newer run's state is not overwritten by an
-  older run's events" (`tests/app/page.test.js`).
+  older run's events" (`tests/app/page.test.js`). For the PR's review (task 8):
+  `test_a_step_that_fails_gives_its_slot_to_the_run_behind`,
+  `test_a_stop_as_the_slot_is_handed_over_never_starts_the_step`,
+  `test_a_stopped_step_never_says_it_is_queued`, `test_a_wait_for_the_same_work_ends_stopped_when_both_are_set`,
+  `test_the_same_work_is_made_again_when_its_maker_does_not_make_it`,
+  `test_a_stop_of_both_runs_never_starts_the_waiting_step`, `test_shutting_down_before_any_run_has_started`,
+  `test_a_list_of_what_is_read_that_will_not_go_is_written_empty`,
+  `test_a_journal_or_step_log_is_never_pruned_as_it_opens_or_closes`; on the page, "the bar says
+  what the runs do, and Stop says what it stops", "a refusal stays in the bar until the person
+  acts", "a queued card names the card it waits for from 1", and two e2e tests, "Stop all ends
+  every run…" and "a ninth run is refused, and a refusal stays until the person acts".
 - Changed: `test_a_stop_cancels_a_queued_run` (`test_server_and_nodes.py`) stops with no run named,
   as the page's Stop does.
 - Removed: none
@@ -175,6 +185,11 @@ ending done, with their peaks and the free system memory before each, in
 - Added beside the criteria's tests: `test_a_place_whose_wait_ends_leaves_the_line`,
   `test_a_step_that_tries_the_processor_first_goes_beside_a_card_run` (`test_scheduler.py`) and
   `test_a_journal_still_open_is_never_pruned` (`test_journal.py`), each for a review's fix.
+
+- The PR's review (task 8): a run's place is the order Run was pressed, as the answers come, or
+  the next for a run.start that comes first; a refusal is a notice the person's next click, change
+  or submit clears; `reading.json` that will not go is written empty, its count changed under one
+  lock and written under another, newest last.
 
 ## Out of scope
 
