@@ -41,4 +41,5 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
 - [x] 10. **The PR's third review, a test gap.** Whether an empty graph.run answer tells "The run
   was not started." is `notStartedNotice` (run-view.js), held by "a press Stop took off the
   engine's queue is not told as not started" and "a press made after a Stop, answered empty, is
-  told as not started".
+  told as not started". A run.start the answer does not name, or whose press is refused, gives
+  back the cards it still holds as their run would show them now, and the bar its run before.
