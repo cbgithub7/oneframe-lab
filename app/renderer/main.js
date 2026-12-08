@@ -12,7 +12,7 @@ import {
 } from "./graph-model.js";
 import {
   REFUSALS, cleared, failureText, going, held, idle, jobView, refused, runView, slotText, started, starting, statusLine,
-  stopLabel, stopping,
+  stopLabel, stoppedPress, stopping,
 } from "./run-view.js";
 import { showValue, valueUrl } from "./viewer.js";
 
@@ -253,7 +253,7 @@ async function run(upto) {
       notStarted();
       // Taken off the engine's queue: by the person's Stop, which the bar's words cover, or by the
       // engine's close.
-      if (!state.run.stopping) tell("", REFUSALS.notStarted);
+      if (!stoppedPress(state.run, press)) tell("", REFUSALS.notStarted);
     } else {
       // The answer may come before its run.start: that run is this page's to follow.
       state.run = started(state.run, answer.run, press);

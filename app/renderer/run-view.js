@@ -28,7 +28,7 @@
  * @typedef {{ ended: Ended, failure?: Failure }} RunEnd
  * @typedef {{ run: string | null, pending: number, presses: number[], pressed: number, early: Record<string, Event[]>,
  *   expected: string[], runs: Record<string, RunEnd>, seq: Record<string, number>, owner: Record<string, string>,
- *   cards: Record<string, Card>, ended: Ended, failure?: Failure, stopping: number }} RunState
+ *   cards: Record<string, Card>, ended: Ended, failure?: Failure, stopping: number, stopped: number }} RunState
  *   Every run this page started (spec 023): `run` the newest, whose ending `ended` and `failure`
  *   say; `presses` the numbers of the presses the engine has not answered, in order, and `pending`
  *   how many they are; `pressed` the last press's number; `early` the events of a run whose
@@ -36,7 +36,7 @@
  *   answer says which; `expected` the runs the engine answered whose run.start has not come; `seq`
  *   each run's place, its press's number; `owner` the run each card shows, the newest that named
  *   its step; `stopping` how many runs were going or starting when Stop was last pressed (0: not
- *   since a press).
+ *   since a press); `stopped` the number of the last press a Stop covered.
  * @typedef {{ state: string, text: string }} Line the bar's words and their state (`data-state`)
  */
 
@@ -80,7 +80,7 @@ export function offerFor(failure) {
 export function idle() {
   return {
     run: null, pending: 0, presses: [], pressed: 0, early: {}, expected: [], runs: {}, seq: {}, owner: {}, cards: {}, ended: null,
-    stopping: 0,
+    stopping: 0, stopped: 0,
   };
 }
 
@@ -160,7 +160,18 @@ export function started(state, run, press = state.presses[0]) {
  */
 export function stopping(state) {
   if (!going(state)) return state; // nothing to stop: Stop is not offered then
-  return { ...state, stopping: live(state) + state.pending + state.expected.length, ended: null, failure: undefined };
+  return {
+    ...state, stopping: live(state) + state.pending + state.expected.length, stopped: state.pressed, ended: null, failure: undefined,
+  };
+}
+
+/**
+ * Whether a Stop covered press `press`: one made before it was pressed, whose run, if the engine
+ * took it off its queue, never starts because the person stopped it. A later press does not undo it.
+ * @param {RunState} state @param {number} press
+ */
+export function stoppedPress(state, press) {
+  return press <= state.stopped;
 }
 
 /** How many runs this page started are going. @param {RunState} state */

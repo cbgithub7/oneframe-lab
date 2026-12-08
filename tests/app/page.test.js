@@ -12,7 +12,7 @@ import { feeds, isSet, openGraph, resetParam, setParam } from "../../app/rendere
 import { readNpz } from "../../app/renderer/npz.js";
 import {
   KINDS, REFUSALS, failureText, going, held, jobView, offerFor, refused, runView, slotText, started, starting, statusLine,
-  stopLabel, stopping,
+  stopLabel, stoppedPress, stopping,
 } from "../../app/renderer/run-view.js";
 import { REPO_ROOT } from "../../app/main/paths.js";
 
@@ -392,6 +392,13 @@ test("Stop before a run starts says the run was stopped, never nothing", () => {
     const words = presses > 1 ? "The runs were stopped." : "The run was stopped.";
     assert.deepEqual(statusLine(state), { state: "", text: words }, `${presses} press(es) stopped before their run.start`);
   }
+
+  // Run, Stop, then Run again before the first press is answered: the first press is still one the
+  // Stop covered (its null answer is no "The run was not started."), the second is not.
+  let again = stopping(starting(ended));
+  const first = again.pressed;
+  again = starting(again);
+  assert.deepEqual([stoppedPress(again, first), stoppedPress(again, again.pressed)], [true, false]);
 
   // Answered, but stopped before its run.start: the run says run.start, then run.stopped.
   let state = stopping(started(starting(ended), "late"));
