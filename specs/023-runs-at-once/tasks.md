@@ -33,3 +33,8 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
   shutdown joins only started runs; the ninth run's words, "Stop all", "Starting another run…" to
   its run.start, "The runs were stopped.", and refusals that stay until the person acts; card 0
   is "card 1"; `Slots.held` gone. Each with a test that fails without it.
+- [x] 9. **The PR's second review, fixed.** A run's place is its press's number, a run.start that
+  could be another press's held until its answer; Stop before a run starts says it was stopped;
+  prune looks at the open list as it deletes, which counts its writers; a stop as a slot's line is
+  joined, or as the same work is found, is seen before node.queued; journals named by thread; the
+  spec's queued words. Each with a test that fails without it.
