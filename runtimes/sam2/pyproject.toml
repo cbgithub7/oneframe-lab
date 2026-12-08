@@ -1,0 +1,59 @@
+# Meta's SAM 2 (SAM 2.1 checkpoints), image predictor only. Its code is not on PyPI, so it comes from
+# GitHub at a full commit, as a pinned source in runtime.json; this file lists what the image
+# predictor imports (spec 025): torch and torchvision on runtimes/torch's pin, numpy, pillow, tqdm,
+# and hydra-core, which reads the model's config. Upstream's setup.py also asks for iopath, which
+# its backbone imports but uses only for training (a stand-in in runtime.json), and builds an
+# optional CUDA kernel, which is left out.
+# hydra-core needs antlr4-python3-runtime 4.9.x, which PyPI has only as a source distribution: it is
+# left out of the lock (exclude-dependencies) and comes as a pinned source in runtime.json instead, so
+# the install builds nothing.
+# Lock with `uv lock --project runtimes/sam2` (needs download.pytorch.org and pypi.org).
+[project]
+name = "oneframe-runtime-sam2"
+version = "1"
+description = "Oneframe Lab runtime: Meta's SAM 2, for segmenting objects from clicks."
+requires-python = "==3.14.*"
+dependencies = ["numpy==2.5.4", "pillow==13.0.0", "tqdm==4.70.1", "hydra-core==1.3.8"]
+
+[project.optional-dependencies]
+cu130 = ["torch==2.14.0", "torchvision==0.29.1"]
+cu126 = ["torch==2.14.0", "torchvision==0.29.1"]
+cpu = ["torch==2.14.0", "torchvision==0.29.1"]
+
+[tool.uv]
+package = false
+conflicts = [[{ extra = "cu130" }, { extra = "cu126" }, { extra = "cpu" }]]
+# The app runs on Windows; Linux is CI's second system.
+environments = [
+  "sys_platform == 'win32' and platform_machine == 'AMD64'",
+  "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+# A source distribution only: a pinned source in runtime.json instead (above).
+exclude-dependencies = ["antlr4-python3-runtime"]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cu130", extra = "cu130" },
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cpu", extra = "cpu" },
+]
+torchvision = [
+  { index = "pytorch-cu130", extra = "cu130" },
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cpu", extra = "cpu" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
