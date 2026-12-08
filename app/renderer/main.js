@@ -238,11 +238,12 @@ async function run(upto) {
   // waits on a job still going, which a card outside this run goes on following.
   const cards = Object.fromEntries(Object.entries(before.cards).filter(([step]) => step in graph.nodes));
   state.run = starting({ ...before, cards });
+  const press = state.run.pressed; // this press's number: its run's place among the runs
   state.upto = upto;
   state.waits = Object.fromEntries(Object.entries(state.waits).filter(([, job]) => state.jobs[job]?.state === "running"));
   state.problems = {};
   const notStarted = () => {
-    state.run = refused(state.run, before);
+    state.run = refused(state.run, before, press);
     state.upto = was;
   };
   render(); // the bar says the run is starting until its run.start comes
@@ -255,7 +256,7 @@ async function run(upto) {
       if (!state.run.stopping) tell("", REFUSALS.notStarted);
     } else {
       // The answer may come before its run.start: that run is this page's to follow.
-      state.run = started(state.run, answer.run);
+      state.run = started(state.run, answer.run, press);
     }
   } catch (error) {
     const failure = /** @type {Failure} */ (error);

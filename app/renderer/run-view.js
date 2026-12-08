@@ -26,14 +26,17 @@
  *   what its step waits for, and behind which run's step
  * @typedef {"done" | "failed" | "stopped" | null} Ended
  * @typedef {{ ended: Ended, failure?: Failure }} RunEnd
- * @typedef {{ run: string | null, pending: number, expected: string[], runs: Record<string, RunEnd>,
- *   seq: Record<string, number>, accepted: number, owner: Record<string, string>, cards: Record<string, Card>,
- *   ended: Ended, failure?: Failure, stopping: number }} RunState
+ * @typedef {{ run: string | null, pending: number, presses: number[], pressed: number, early: Record<string, Event[]>,
+ *   expected: string[], runs: Record<string, RunEnd>, seq: Record<string, number>, owner: Record<string, string>,
+ *   cards: Record<string, Card>, ended: Ended, failure?: Failure, stopping: number }} RunState
  *   Every run this page started (spec 023): `run` the newest, whose ending `ended` and `failure`
- *   say; `pending` the presses whose run has not started; `expected` the runs the engine answered
- *   whose run.start has not come; `seq` each run's place in the order Run was pressed, `accepted`
- *   how many places are given; `owner` the run each card shows, the newest that named its step;
- *   `stopping` how many runs were going or starting when Stop was last pressed (0: not since a press).
+ *   say; `presses` the numbers of the presses the engine has not answered, in order, and `pending`
+ *   how many they are; `pressed` the last press's number; `early` the events of a run whose
+ *   run.start came before its answer while more than one press could be its own, held until the
+ *   answer says which; `expected` the runs the engine answered whose run.start has not come; `seq`
+ *   each run's place, its press's number; `owner` the run each card shows, the newest that named
+ *   its step; `stopping` how many runs were going or starting when Stop was last pressed (0: not
+ *   since a press).
  * @typedef {{ state: string, text: string }} Line the bar's words and their state (`data-state`)
  */
 
@@ -75,7 +78,10 @@ export function offerFor(failure) {
 
 /** No run yet. @returns {RunState} */
 export function idle() {
-  return { run: null, pending: 0, expected: [], runs: {}, seq: {}, accepted: 0, owner: {}, cards: {}, ended: null, stopping: 0 };
+  return {
+    run: null, pending: 0, presses: [], pressed: 0, early: {}, expected: [], runs: {}, seq: {}, owner: {}, cards: {}, ended: null,
+    stopping: 0,
+  };
 }
 
 /**
@@ -113,25 +119,37 @@ function keptEarlier(state) {
 }
 
 /**
- * Run or Run to here was pressed: the next run.start this page did not expect is this one's,
- * whatever its id. The cards no run still going holds are kept, as from an earlier run, until it
- * says which it resets; another run's cards go on as they are.
+ * The presses not yet answered, and how many; with none, the events held for a run no press owns
+ * are not this page's, and go.
+ * @param {RunState} state @param {number[]} presses @returns {RunState}
+ */
+const unanswered = (state, presses) => ({ ...state, presses, pending: presses.length, ...(presses.length ? {} : { early: {} }) });
+
+/**
+ * Run or Run to here was pressed: the press gets the next number (`pressed`), which is its run's
+ * place among the runs. The cards no run still going holds are kept, as from an earlier run, until
+ * its run says which it resets; another run's cards go on as they are.
  * @param {RunState} [state] @returns {RunState}
  */
 export function starting(state = idle()) {
-  return { ...state, cards: keptEarlier(state), pending: state.pending + 1, stopping: 0 };
+  const pressed = state.pressed + 1;
+  return { ...unanswered(state, [...state.presses, pressed]), cards: keptEarlier(state), pressed, stopping: 0 };
 }
 
 /**
- * The engine answered a press with its run's id: its run.start is this page's, should it come
- * after the answer. The engine answers presses in the order they were made, so the run takes the
- * next place in that order.
- * @param {RunState} state @param {string} run @returns {RunState}
+ * The engine answered press `press` (the oldest unanswered, unless named) with its run's id: the
+ * run's place is that press's, whichever of the answer and the run.start comes first. A run.start
+ * held until now, and the events after it, are applied now.
+ * @param {RunState} state @param {string} run @param {number} [press] @returns {RunState}
  */
-export function started(state, run) {
-  if (run in state.runs || state.pending === 0) return state; // its run.start came first, and took its place
-  const accepted = state.accepted + 1;
-  return { ...state, pending: state.pending - 1, expected: [...state.expected, run], seq: { ...state.seq, [run]: accepted }, accepted };
+export function started(state, run, press = state.presses[0]) {
+  if (run in state.runs || !state.presses.includes(press)) return state; // its run.start came first, and took its place
+  const held = state.early[run];
+  const answered = unanswered({ ...state, seq: { ...state.seq, [run]: press } }, state.presses.filter((p) => p !== press));
+  const { [run]: _held, ...early } = answered.early;
+  let next = { ...answered, early, expected: [...state.expected, run] };
+  for (const event of held ?? []) next = runView(next, event);
+  return next;
 }
 
 /**
@@ -194,21 +212,22 @@ export function slotText(queued) {
 }
 
 /**
- * A press the engine refused: no run comes of it, and the cards it marked as from an earlier run
- * show again what they showed, unless another press or run has marked them since.
- * @param {RunState} state @param {RunState} before the state the press began from
+ * A press the engine refused (the oldest unanswered, unless named): no run comes of it, and the
+ * cards it marked as from an earlier run show again what they showed, unless another press or run
+ * has marked them since.
+ * @param {RunState} state @param {RunState} before the state the press began from @param {number} [press]
  * @returns {RunState}
  */
-export function refused(state, before) {
-  const pending = Math.max(state.pending - 1, 0);
+export function refused(state, before, press = state.presses[0]) {
+  const left = unanswered(state, state.presses.filter((p) => p !== press));
   const cards = { ...state.cards };
-  if (pending === 0) {
+  if (left.pending === 0) {
     for (const [step, card] of Object.entries(cards)) {
       const was = before.cards[step];
       if (card.earlier && was && !was.earlier && card.phase === was.phase && !held(state, step)) cards[step] = was;
     }
   }
-  return { ...state, pending, cards };
+  return { ...left, cards };
 }
 
 /**
@@ -254,15 +273,16 @@ const UNQUEUED = { queued: undefined };
 export function runView(state, event) {
   if (!("run" in event)) return state;
   if (event.event === "run.start") {
-    const expected = state.expected.includes(event.run);
-    if (!(expected || event.run in state.runs || state.pending > 0)) return state;
-    const pending = expected || event.run in state.runs ? state.pending : state.pending - 1;
-    // Its place in the order Run was pressed: the answer gave it, or, come first, it takes the next.
-    let { seq, accepted } = state;
-    if (seq[event.run] === undefined) {
-      accepted += 1;
-      seq = { ...seq, [event.run]: accepted };
+    if (!(state.expected.includes(event.run) || event.run in state.runs)) {
+      if (state.pending === 0) return state; // no press of this page's waits for a run
+      // Come before its answer: its place is its press's, known only from the answer, unless one
+      // press alone can be its own. Until then it and its events are held.
+      if (state.pending > 1 || state.expected.length > 0 || Object.keys(state.early).length > 0) {
+        return { ...state, early: { ...state.early, [event.run]: [event] } };
+      }
+      state = { ...unanswered(state, []), seq: { ...state.seq, [event.run]: state.presses[0] } };
     }
+    const { seq } = state;
     const place = seq[event.run];
     /** Whether this run is newer than `other`, by the order Run was pressed. @param {string | null | undefined} other */
     const newer = (other) => other === undefined || other === null || other === event.run || (seq[other] ?? 0) < place;
@@ -276,11 +296,14 @@ export function runView(state, event) {
     const cards = keptEarlier({ ...state, runs, owner });
     for (const step of taken) cards[step] = { phase: "waiting" };
     const left = state.expected.filter((run) => run !== event.run);
-    const moved = { ...state, pending, expected: left, runs, seq, accepted, owner, cards };
+    const moved = { ...state, expected: left, runs, owner, cards };
     // The bar follows the newest run.
     return newer(state.run) ? { ...moved, run: event.run, ended: null, failure: undefined } : moved;
   }
-  if (!(event.run in state.runs)) return state;
+  if (!(event.run in state.runs)) {
+    const early = state.early[event.run];
+    return early ? { ...state, early: { ...state.early, [event.run]: [...early, event] } } : state;
+  }
   const cards = { ...state.cards };
   /** Whether this run holds the step's card. @param {string} step */
   const holds = (step) => state.owner[step] === event.run;

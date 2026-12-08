@@ -310,6 +310,35 @@ test("a newer run's state is not overwritten by an older run's events", () => {
   assert.equal(late.cards.wait.phase, "done");
 });
 
+test("a run's place is its press's, whichever of its answer and its run.start comes first", () => {
+  // Spec 023's fix-up, round 2: A is pressed, then B. B's answer comes first, and A's run.start (and
+  // an event after it) before A's answer: A keeps the earlier place, held until its answer says
+  // which press is its own, and B, the newer, keeps the shared cards and the bar, whether B's
+  // run.start comes before A's answer or after.
+  /** @type {import("../../app/protocol.js").Page.Event} */
+  const aStarted = { event: "node.start", run: "a", step: "photo", node: "x.y", where: "engine", key: "k", attempt: 1 };
+  for (const bFirst of [false, true]) {
+    let state = starting(starting());
+    const [a, b] = state.presses;
+    state = started(state, "b", b);
+    if (bFirst) state = runView(state, { event: "run.start", run: "b", order: ["photo", "quick"], notes: [] });
+    state = runView(state, { event: "run.start", run: "a", order: ["photo", "wait"], notes: [] });
+    state = runView(state, aStarted);
+    // With B started, A's is the one press left: its run.start is A's at once. Else it waits.
+    assert.equal("a" in state.runs, bFirst, "A's run.start waits for A's answer while two presses could own it");
+    state = started(state, "a", a);
+    if (!bFirst) state = runView(state, { event: "run.start", run: "b", order: ["photo", "quick"], notes: [] });
+    assert.deepEqual([state.seq.a, state.seq.b], [a, b], "each run's place is its press's");
+    assert.deepEqual([state.owner.photo, state.owner.wait, state.owner.quick], ["b", "a", "b"], "B, the newer, keeps the shared card");
+    assert.equal(state.run, "b", "and the bar");
+    assert.deepEqual([state.pending, state.expected, state.early], [0, [], {}]);
+    assert.equal(state.cards.photo.phase, "waiting", "A's held event did not reach B's card");
+    state = runView(state, { event: "run.done", run: "a", outputs: {} });
+    state = runView(state, { event: "run.stopped", run: "b", step: "photo" });
+    assert.equal(statusLine(state)?.text, "The run was stopped.", `B's ending is the bar's (B first: ${bFirst})`);
+  }
+});
+
 test("the bar says what the runs do, and Stop says what it stops", () => {
   // Spec 023's fix-up: "Starting another run…" until that run's run.start (not its answer); how
   // many runs go; "Stop all" while more than one goes or starts; and, once several were stopped,
