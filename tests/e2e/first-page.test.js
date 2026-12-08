@@ -184,3 +184,98 @@ test("Run to here runs up to a card", async () => {
     await close();
   }
 });
+
+test("a second run waits for the device and says so", async () => {
+  // Spec 023, AC8: while a first run's step holds the engine's slot, Run to here on another card
+  // shows that card queued behind the first, in words; when the first ends, the card ends done.
+  // The first step waits its 8 s (the fixture's own seconds): that is the evidence the second
+  // waited for it, so the deadlines below are longer than it.
+  const { page, close, data } = await start();
+  try {
+    await openWithPhoto(page, "Test: two steps for the engine");
+    const wait = page.locator('article[data-step="wait"]');
+    const quick = page.locator('article[data-step="quick"]');
+    await wait.getByRole("button", { name: "Run to here: Wait", exact: true }).click();
+    await expect(wait, "the first run's step holds the engine").toHaveAttribute("data-phase", "running", { timeout: 30_000 });
+    const here = quick.getByRole("button", { name: "Run to here: Quick", exact: true });
+    await expect(here, "Run to here stays enabled while a run goes").toBeEnabled();
+    await here.focus();
+    await page.keyboard.press("Enter");
+    await expect(quick, "the second run's step waits its turn").toHaveAttribute("data-phase", "queued", { timeout: 5_000 });
+    await expect(quick.locator(".phase"), "and says so, in words").toHaveText("Queued for the engine, behind Wait (another run)");
+    await expect(page.locator("#run-status"), "the bar counts the runs").toHaveText("2 runs are going…");
+    await expect(page.locator("#stop"), "Stop stops them all, and says so").toHaveText("Stop all");
+    await expect(wait, "the first run's step went on").toHaveAttribute("data-phase", "running");
+    await expect(wait, "the first run's step ended done").toHaveAttribute("data-phase", "done", { timeout: 30_000 });
+    await expect(quick, "then the second's").toHaveAttribute("data-phase", "done", { timeout: 30_000 });
+    await expect(page.locator("#run-status"), "both runs ended").toHaveText("The run is done.", { timeout: 10_000 });
+  } catch (error) {
+    await report(page, data);
+    throw error;
+  } finally {
+    await close();
+  }
+});
+
+test("Stop all ends every run, and the bar says the runs were stopped", async () => {
+  // Spec 023's fix-up: with two runs going, Stop reads "Stop all"; once both are stopped, the bar
+  // says so of both, and Stop reads "Stop" again.
+  const { page, close, data } = await start();
+  try {
+    await openWithPhoto(page, "Test: a node that waits");
+    const run = page.getByRole("button", { name: "Run", exact: true });
+    await run.click();
+    await run.click();
+    await expect(page.locator("#run-status"), "both runs go").toHaveText("2 runs are going…", { timeout: 30_000 });
+    await page.getByRole("button", { name: "Stop all", exact: true }).click();
+    await expect(page.locator("#run-status"), "both were stopped").toHaveText("The runs were stopped.", { timeout: 10_000 });
+    await expect(page.locator("#stop")).toHaveText("Stop");
+    await expect(page.locator("#stop")).toBeDisabled();
+  } catch (error) {
+    await report(page, data);
+    throw error;
+  } finally {
+    await close();
+  }
+});
+
+test("a ninth run is refused, and a refusal stays until the person acts", async () => {
+  // Spec 023's fix-up: eight runs of one graph go at once (the first makes Wait, which the others
+  // wait for), and a ninth is refused in words that stay while the runs' events go on and end;
+  // a refusal the person's next action brings (Save with no name) replaces it, and stays too, until
+  // they act again. The first run's Wait is set to 20 s, so the eight are still going at the ninth.
+  const { page, close, data } = await start();
+  try {
+    await openWithPhoto(page, "Test: two steps for the engine");
+    const seconds = page.locator("#ctl-wait-seconds");
+    await seconds.fill("20");
+    await seconds.press("Tab");
+    await expect(page.locator("#ctl-wait-seconds-note"), "Wait's seconds set").toHaveText("set");
+    const run = page.getByRole("button", { name: "Run", exact: true });
+    const status = page.locator("#run-status");
+    const wait = page.locator('article[data-step="wait"]');
+    for (let n = 0; n < 8; n += 1) await run.click();
+    await expect(status, "eight runs go").toHaveText("8 runs are going…", { timeout: 15_000 });
+    await expect(page.locator("#stop")).toHaveText("Stop all");
+    await run.click();
+    const ninth = "8 runs are going, which is as many as can go at once. Press Stop to end them, or wait for one to end.";
+    await expect(status, "the ninth is refused, in words").toHaveText(ninth);
+    await expect(wait, "the newest run waits for the first's Wait").toHaveAttribute("data-phase", "queued");
+    await expect(wait, "then is answered from the cache").toHaveAttribute("data-phase", "cached", { timeout: 40_000 });
+    await expect(status, "the runs' events did not take the refusal away").toHaveText(ninth);
+
+    await page.locator("#graph-name").fill("");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(status, "the person acted: their action's refusal").toHaveText("Give the graph a name to save it under.");
+    await expect(page.locator("#stop"), "every run ended").toBeDisabled({ timeout: 30_000 });
+    await expect(status, "the runs' endings did not take it away").toHaveText("Give the graph a name to save it under.");
+
+    await run.click();
+    await expect(status, "the person acted again: the bar says what the runs do").toHaveText("The run is done.", { timeout: 30_000 });
+  } catch (error) {
+    await report(page, data);
+    throw error;
+  } finally {
+    await close();
+  }
+});

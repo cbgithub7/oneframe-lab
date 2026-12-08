@@ -56,13 +56,18 @@ Generate at its fullest, beyond what steps 3 to 7 plan:
   peak memory per job (`ru_maxrss`, `PeakWorkingSetSize`), and the fit's free memory must count
   what the worker already holds.
 - `npm run versions` does not read runtime locks, so a runtime's torch pin is checked by hand.
+- **Node tracks the Node the pinned Electron bundles,** not the latest Node LTS (the owner,
+  2026-12-05; landed in [PR #85](https://github.com/cbgithub7/oneframe-lab/pull/85)).
+- **A JS coverage floor** is deferred until the renderer files are under unit test (029 leaves it
+  out).
 - Beyond paths, links and a spec's length, the docs check proves nothing about what the docs say.
 
 ## Packaging and a public release
 
 A public release is a goal (the owner, 2026-10-03). The app's own code is MIT (`LICENSE`).
 
-- an installer, a two-tier uninstaller, signing and updates;
+- an installer, a two-tier uninstaller, signing and updates; installer versus portable is open, for
+  spec 030, near a public release; weights are never bundled;
 - notices for third-party code, a cleared product name, documentation for users, and an
   accessibility baseline;
 - a chosen root is not checked for long paths, OneDrive or FAT32 (review of 2026-10-02, section 5);
@@ -72,6 +77,10 @@ A public release is a goal (the owner, 2026-10-03). The app's own code is MIT (`
   `dir` and `reg query` from inside show the merged view. A local check of where things land runs
   from a terminal started outside it. A packaged Oneframe Lab built as MSIX would have its writes
   redirected the same way.
+
+## Deferred
+
+- An end-user CLI and a light theme, deferred by the owner (2026-12-05).
 
 ## Known about Windows
 

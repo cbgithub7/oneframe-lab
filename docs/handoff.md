@@ -27,7 +27,7 @@ proposal": https://claude.ai/code/artifact/9df2417a-7122-415a-8b5d-f65daf5bc123
   earlier app, may be read for what it learned; nothing is ported or copied from it, and nothing
   here has to match it.
 
-## State (2026-11-11)
+## State (2026-11-21)
 
 Green in CI on Windows and Ubuntu, each spec with its reports:
 
@@ -54,6 +54,7 @@ Green in CI on Windows and Ubuntu, each spec with its reports:
 | [020](../specs/020-structured-params/spec.md) | A `json` param held to its port type's shape; the shapes of `Clicks` and `Camera`, which a value a node writes is held to as well; one grammar for records (`records.py`); what a node made checked in `outputs.py`; `source.clicks`; a text control for a json param | CI on Windows and Ubuntu; [PR #75](https://github.com/cbgithub7/oneframe-lab/pull/75) |
 | [021](../specs/021-collections/spec.md) | Collections and "for each": a port of `Mask*`, given item by item (`ctx.output_item`) and read whole (`ctx.items`); a step whose single input is fed a collection runs once an item, cached and fitted per item, its events with `item` and `of`; collections line up by the step that made them, or the plan says so; `graph.fits` answers `each`; an item read by its own key; a card counts items, and a pane shows one at a time | CI on Windows and Ubuntu; [PR #77](https://github.com/cbgithub7/oneframe-lab/pull/77) |
 | [022](../specs/022-run-to-a-node/spec.md) | A run up to a node: `graph.run` and `graph.validate` take `upto`, and only those steps and what they depend on are planned, so a problem elsewhere does not refuse them; one graph walk (`reaches`, `Graph.part`) for `fits`, `upto` and `bench:fit --graph`; Run to here on every card, the others keeping what they showed | CI on Windows and Ubuntu; [PR #78](https://github.com/cbgithub7/oneframe-lab/pull/78) |
+| [023](../specs/023-runs-at-once/spec.md) | Several runs at once, up to eight: a slot for each card, the processor and the engine's process (`slots.py`), taken first come first served before the fit; `node.queued` names what a step waits behind; the same work in two runs done once; `run.stop` stops one run or all; what guards a run guards every run; on the page, Run while a run goes, each card from its newest run | CI on Windows and Ubuntu; [PR #79](https://github.com/cbgithub7/oneframe-lab/pull/79), with its reviews' fix-ups (tasks 8 and 9: runs in press order on the page, stop at the slot's hand-over and as its line is joined, the reading list, journal prunes, shutdown, the bar's words); two models side by side on a card waits on a local session |
 
 Beside them: the engine's core (typed ports, manifests, graph planning with converters, the cache,
 the scheduler, the NDJSON server); an Electron 45 shell whose sandboxed page lists nodes through
@@ -67,7 +68,16 @@ The [review of 2026-10-12](reviews/2026-10-12.md) set this order with the owner:
 before the first model node, and the Improve-loop spike now, beside first light. Steps keep the
 numbers the reviews use; steps 1 and 2 (specs 006 and 003) are done, and so is 2a, the review's
 small fixes and process rules ([PR #24](https://github.com/cbgithub7/oneframe-lab/pull/24)), and 2b, the clean-up
-(specs 007 to 014), and step 3, first light. Step 3c is next.
+(specs 007 to 014), step 3, first light, and step 3c, graph model 2.
+
+The order the owner decided on 2026-12-05, in work order: the
+[PR #79](https://github.com/cbgithub7/oneframe-lab/pull/79) fix-up, then merge 023 (both done); then
+[024](../specs/024-larger-of/spec.md) tasks 1 to 3; then
+[025](../specs/025-segment-from-clicks/spec.md) alongside
+[028](../specs/028-first-run-and-error-polish/spec.md); then
+[026](../specs/026-clicks-and-masks-page/spec.md) and [027](../specs/027-store-view/spec.md); then
+[029](../specs/029-test-hardening/spec.md). Spec 030, packaging, comes later, near a public
+release.
 
 The [review of 2026-11-04](reviews/2026-11-04.md) changed the order with the owner (every decision
 as recommended): infrastructure and clean-up wait until first light passes on the 1070, but for
@@ -89,13 +99,13 @@ to set (below).
 | 2b | Clean-up: the review's sections 3 and 4 ([review](reviews/2026-10-12.md)), in eight specs worked in this order: [the test guard](../specs/007-test-guard/spec.md), [processes and Stop](../specs/008-processes/spec.md), [the node API](../specs/009-node-api/spec.md), [the scheduler and its executors](../specs/010-scheduler/spec.md), [files, hashes, downloads and paths](../specs/011-files/spec.md), [modules](../specs/012-modules/spec.md), [nothing hard-coded](../specs/013-hard-coded/spec.md), [tests](../specs/014-tests/spec.md). Nothing a person sees changes except where their open questions say; the node contract changes once (009), before any model node depends on it | 007 to 014 | approved 2026-10-18, every open question as recommended; six changed after `/code-review` (a line under each status) and approved again 2026-10-23; 007 done ([PR #28](https://github.com/cbgithub7/oneframe-lab/pull/28)); 008 done ([PR #35](https://github.com/cbgithub7/oneframe-lab/pull/35)); 009 done ([PR #37](https://github.com/cbgithub7/oneframe-lab/pull/37)); 010 done ([PR #39](https://github.com/cbgithub7/oneframe-lab/pull/39)); 011 done ([PR #44](https://github.com/cbgithub7/oneframe-lab/pull/44)); 012 done ([PR #47](https://github.com/cbgithub7/oneframe-lab/pull/47)); 013 done ([PR #49](https://github.com/cbgithub7/oneframe-lab/pull/49)); 014 done ([PR #51](https://github.com/cbgithub7/oneframe-lab/pull/51)); the clean-up is done |
 | 3 | First light, in the editor's shape: Depth Pro and MoGe-3 (vitl) from the page, which holds a graph the person can change, two variants side by side; nodes listed by the engine, settings from manifests, graphs that ship as data and keep the page's own fields, viewers by port type, results served by key, a photo picked in a main-process dialog; "what fits here" answered by the engine. A local spike first, then five specs, worked in this order: [the first model nodes](../specs/005-first-models/spec.md), [graphs as data](../specs/015-graphs/spec.md), [photos and results through the door](../specs/016-door/spec.md), [the protocol, declared](../specs/018-protocol/spec.md), [the first page](../specs/017-first-page/spec.md) | spike, 005, 015, 016, 018, 017 | drafted and reviewed 2026-11-04, every open question answered as recommended; the [spike](../specs/005-first-models/spike/README.md) passed on the GTX 1070 on 2026-11-03, every setting ([report](../specs/005-first-models/reports/2026-11-03-spike.md)); 005 approved 2026-11-05, every open question answered (the 1070 a bench, never the target; the owner's photo for CI and the bench); its tasks 1 to 10 merged ([PR #60](https://github.com/cbgithub7/oneframe-lab/pull/60)): AC1 to AC5 pass, AC2 and AC3 in CI's `models (cpu)` job with the real weights on Windows and Ubuntu ([run](https://github.com/cbgithub7/oneframe-lab/actions/runs/42309103039)); AC6 and AC7, task 11, passed on the GTX 1070 on 2026-11-06, the figures fitted ([AC7 report](../specs/005-first-models/reports/2026-11-06-ac7.md)): 005 done; 015, 016, 018 and 017 approved 2026-11-08 as one decision, every open question as recommended; 015 done ([PR #65](https://github.com/cbgithub7/oneframe-lab/pull/65)); 016 done ([PR #66](https://github.com/cbgithub7/oneframe-lab/pull/66)); 018 done ([PR #67](https://github.com/cbgithub7/oneframe-lab/pull/67)); 017's AC1 to AC7 pass ([PR #69](https://github.com/cbgithub7/oneframe-lab/pull/69)), and its AC8 passed on the GTX 1070 on 2026-11-11 ([report](../specs/017-first-page/reports/2026-11-11-local.md)) |
 | 6 | Improve-loop spike, after first light: one view synthesiser and one reconstructor, and whether WSL is needed, on a card larger than the 1070, which cannot run the view synthesisers | spike | agreed 2026-10-12; moved after first light 2026-11-04; no rented GPU (the owner, 2026-11-05): waiting on an RTX 5080 the owner may reach later |
-| 3c | Graph model 2, before step 4 ([review of 2026-11-04](reviews/2026-11-04.md), section 5), in five specs worked in this order: [the contracts](../specs/019-contracts/spec.md) (categories and param types in `contracts/`, devices named once, the port contract in the cache key, scene facets and `Audio`, a value's sources), [structured params](../specs/020-structured-params/spec.md), [collections and "for each"](../specs/021-collections/spec.md), [a run up to a node](../specs/022-run-to-a-node/spec.md), [several runs at once](../specs/023-runs-at-once/spec.md) | 019 to 023 | agreed 2026-11-04; drafted and reviewed by an agent 2026-11-12; every open question answered as recommended 2026-11-12 (four in 019, three in 020, two in 021, two in 023); approved 2026-11-21, with 024, as one decision; 019 done ([PR #74](https://github.com/cbgithub7/oneframe-lab/pull/74)); 020 done ([PR #75](https://github.com/cbgithub7/oneframe-lab/pull/75)); 021 done ([PR #77](https://github.com/cbgithub7/oneframe-lab/pull/77)); 022 done ([PR #78](https://github.com/cbgithub7/oneframe-lab/pull/78)); 023 is next |
+| 3c | Graph model 2, before step 4 ([review of 2026-11-04](reviews/2026-11-04.md), section 5), in five specs worked in this order: [the contracts](../specs/019-contracts/spec.md) (categories and param types in `contracts/`, devices named once, the port contract in the cache key, scene facets and `Audio`, a value's sources), [structured params](../specs/020-structured-params/spec.md), [collections and "for each"](../specs/021-collections/spec.md), [a run up to a node](../specs/022-run-to-a-node/spec.md), [several runs at once](../specs/023-runs-at-once/spec.md) | 019 to 023 | agreed 2026-11-04; drafted and reviewed by an agent 2026-11-12; every open question answered as recommended 2026-11-12 (four in 019, three in 020, two in 021, two in 023); approved 2026-11-21, with 024, as one decision; 019 done ([PR #74](https://github.com/cbgithub7/oneframe-lab/pull/74)); 020 done ([PR #75](https://github.com/cbgithub7/oneframe-lab/pull/75)); 021 done ([PR #77](https://github.com/cbgithub7/oneframe-lab/pull/77)); 022 done ([PR #78](https://github.com/cbgithub7/oneframe-lab/pull/78)); 023 done ([PR #79](https://github.com/cbgithub7/oneframe-lab/pull/79)): graph model 2 is done |
 | 3d | The memory model's larger-of, beside 3c: a formula that is the larger of several parts, and MoGe's working memory fitted again on photos up to 24 MP ([review of 2026-11-07](reviews/2026-11-07.md), decision 4) | [024](../specs/024-larger-of/spec.md) | decided and drafted 2026-11-12, its open question (the form in a manifest) answered as recommended; approved 2026-11-21; in progress ([PR #84](https://github.com/cbgithub7/oneframe-lab/pull/84)): tasks 1 to 3 landed, and task 4, the refit on a real card, is waiting on a local session |
-| 3b | The model store's view per runtime, in the Hugging Face layout, which TripoSR is the first to need | new (003's view part) | not started |
-| 4 | SAM 2.1, and an object generator that needs a compiled extension (TripoSR or Hunyuan3D-2mini) | 005 (second part) | not started |
+| 3b | The model store's view per runtime, in the Hugging Face layout, which TripoSR is the first to need | [027](../specs/027-store-view/spec.md) (003's view part) | not started |
+| 4 | SAM 2.1, and an object generator that needs a compiled extension (TripoSR or Hunyuan3D-2mini) | [025](../specs/025-segment-from-clicks/spec.md), [026](../specs/026-clicks-and-masks-page/spec.md) (segmentation); the object generator later | not started |
 | 5 | Keep models loaded: a long-lived worker per runtime, sized by the load times steps 3 and 4 measure | 004 | not started |
 | 7 | The editor, grown from step 3's page: a canvas, variants side by side, the three.js and Spark viewer; wiring aids as the owner decides (roadmap) | new | not started |
-| 8 | The rest of 003 (import, a movable store, a queue, the page's part), and packaging (installer, two-tier uninstaller, signing, updates) | new | not started |
+| 8 | The rest of 003 (import, a movable store, a queue, the page's part), and packaging (installer, two-tier uninstaller, signing, updates) | new; packaging is spec 030, near a public release | not started |
 
 ## Waiting on a local session
 
@@ -104,7 +114,14 @@ to take up on the owner's PC, in this order; the owner picks which. Each item gi
 its commands (run from the repo's root), what passing looks like and where its report goes, and
 leaves this list in the PR that commits its report.
 
-1. **Spec 024's task 4, the refit of MoGe's working memory** (on
+1. **Spec 023: two models side by side** ([spec](../specs/023-runs-at-once/spec.md), Verification).
+   Branch: `main`, once PR #79 is merged. On the GTX 1070, from a terminal outside Claude
+   desktop's package: `npm start`; open the shipped graph, set Depth Pro to fp32 (the processor)
+   and leave MoGe-3 on the card, and press Run to here on each, the second while the first goes.
+   Passing: both end done, the second having started before the first ended, with each one's peaks
+   and the free system memory before each. Report: `<date>-local.md`
+   in a new `reports/` folder beside the spec.
+2. **Spec 024's task 4, the refit of MoGe's working memory** (on
    `spec/024-larger-of`, [PR #84](https://github.com/cbgithub7/oneframe-lab/pull/84); the owner's
    GTX 1070 or another card). In a terminal outside Claude desktop's package, from the repo's
    root, on the data root spec 005's AC6 made (both runtimes installed, the files downloaded).

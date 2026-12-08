@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from oneframe.environment import child_env
 from oneframe.errors import KINDS, Failure
 from oneframe.files import remove_tree
-from oneframe.journal import prune_step_logs
+from oneframe.journal import prune_step_logs, writing, written
 from oneframe.node import Emit, Stopped, failures
 from oneframe.node.devices import CPU
 from oneframe.node.job import Done, Job
@@ -113,15 +113,22 @@ def _trace() -> str:
 
 class _Tail:
     """A child's stderr, line by line: the last lines kept for a failure's report, every one in the
-    step's log. A log that cannot be opened costs the log, never the run."""
+    step's log. Its log is listed as open first, then the old logs are pruned, then it is opened, so
+    the prune never takes the log an earlier attempt of the step wrote. A log that cannot be opened
+    costs the log, never the run."""
 
     def __init__(self, log: Path | None):
         self.lines: deque[str] = deque(maxlen=80)
         self._handle = None
+        self._log = log
         if log is not None:
+            writing(log)  # before it exists: no prune, this one's or another run's, finds it unlisted
+            prune_step_logs(log.parent)
             try:
                 self._handle = log.open("a", encoding="utf-8")
             except OSError as exc:
+                written(log)
+                self._log = None
                 LOGGER.warning("could not open the step log %s: %s", log, exc)
 
     def __call__(self, line: str) -> None:
@@ -131,9 +138,13 @@ class _Tail:
             self._handle.flush()
 
     def close(self) -> None:
-        if self._handle is not None:
-            self._handle.close()
-            self._handle = None
+        try:
+            if self._handle is not None:
+                self._handle.close()
+                self._handle = None
+        finally:
+            if self._log is not None:
+                written(self._log)  # only once closed: a prune may take it from then on
 
 
 def _remove(folder: Path) -> None:
@@ -173,7 +184,6 @@ class ProcessExecutor:
         log = None
         if self.log_dir:
             self.log_dir.mkdir(parents=True, exist_ok=True)
-            prune_step_logs(self.log_dir)
             log = self.log_dir / f"{job.run or 'run'}-{job.step or 'node'}.log"
         tail = _Tail(log)
         try:

@@ -1,7 +1,8 @@
 """Failures leave evidence: every event of a run or an install, appended to a journal.
 
 `Scheduler.run` and `Runtimes.run_install` wrap the `emit` they are given, so a run or an install
-started by the app or by a command-line tool leaves the same file: `logs/journal/<when>-<what>.ndjson`,
+started by the app or by a command-line tool leaves the same file:
+`logs/journal/<when>-<thread>-<what>.ndjson`,
 one JSON object per line, each with the time it was written, in the order they were emitted, after
 a first line that says the journal's format. A journal stops taking progress at JOURNAL_MAX_BYTES,
 saying so, but still takes how the run or install ended (`*.failed`, `*.done`, `*.stopped`).
@@ -43,11 +44,32 @@ STEP_LOGS_KEEP = 200
 STEP_LOGS_MAX_BYTES = 128 * 2**20
 
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+# The journals and step logs this process is writing, each with how many writers have it open:
+# several runs go at once (spec 023), and a prune for one never deletes another's while it is open.
+_OPEN: dict[Path, int] = {}
+_OPEN_LOCK = threading.Lock()
+
+
+def writing(path: Path) -> None:
+    """`path` is open for writing until `written`: no prune deletes it. Each `writing` is
+    matched by its own `written`, so a path two writers open stays listed until both are done."""
+    with _OPEN_LOCK:
+        _OPEN[path] = _OPEN.get(path, 0) + 1
+
+
+def written(path: Path) -> None:
+    with _OPEN_LOCK:
+        left = _OPEN.get(path, 0) - 1
+        if left > 0:
+            _OPEN[path] = left
+        else:
+            _OPEN.pop(path, None)
 
 
 def prune(folder: Path, keep: int, max_bytes: int, pattern: str = "*") -> list[Path]:
     """Delete the oldest files in `folder` (by modification time) until at most `keep` remain and
-    together they hold at most `max_bytes`. The newest file is always kept. Returns what went."""
+    together they hold at most `max_bytes`. The newest file is always kept, and so is every file
+    this process is writing. Returns what went."""
     try:
         files = [p for p in folder.glob(pattern) if p.is_file()]
     except OSError:
@@ -64,11 +86,17 @@ def prune(folder: Path, keep: int, max_bytes: int, pattern: str = "*") -> list[P
         total += size
         if index == 0 or (index < keep and total <= max_bytes):
             continue
-        try:
-            path.unlink()
-            gone.append(path)
-        except OSError as exc:  # held open on Windows; the next prune tries again
-            LOGGER.warning("could not prune %s: %s", path, exc)
+        # Looked at and deleted under the lock `writing` takes, so a file listed as open after this
+        # prune began (a step log reused by an attempt's retry) is never deleted.
+        with _OPEN_LOCK:
+            if path in _OPEN:
+                continue
+            try:
+                path.unlink()
+            except OSError as exc:  # held open on Windows; the next prune tries again
+                LOGGER.warning("could not prune %s: %s", path, exc)
+                continue
+        gone.append(path)
     return gone
 
 
@@ -79,17 +107,21 @@ class Journal:
 
     def __init__(self, folder: Path, what: str):
         now = datetime.now(UTC)
-        name = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{_SAFE.sub('-', what).strip('-') or 'journal'}.ndjson"
+        # The thread too: two runs' journals opened in the same microsecond are two files.
+        when, thread = now.strftime("%Y%m%dT%H%M%S%fZ"), threading.get_ident()
+        name = f"{when}-{thread}-{_SAFE.sub('-', what).strip('-') or 'journal'}.ndjson"
         self.path = folder / name
         self._lock = threading.Lock()
         self._written = 0
         self._full = False
         self._handle: TextIO | None = None
+        writing(self.path)  # before it exists: another run's prune never finds it unlisted
         try:
             folder.mkdir(parents=True, exist_ok=True)
             prune(folder, JOURNALS_KEEP - 1, JOURNALS_MAX_BYTES, "*.ndjson")
             self._handle = self.path.open("a", encoding="utf-8")
         except OSError as exc:
+            written(self.path)
             LOGGER.warning("could not start the journal %s: %s", self.path, exc)
             return
         self.write({"event": "journal", "format": JOURNAL_FORMAT, "what": what})
@@ -118,9 +150,12 @@ class Journal:
     def close(self) -> None:
         with self._lock:
             handle, self._handle = self._handle, None
-        if handle is not None:
-            with contextlib.suppress(OSError):
-                handle.close()
+        try:
+            if handle is not None:
+                with contextlib.suppress(OSError):
+                    handle.close()
+        finally:
+            written(self.path)  # only once closed: a prune may take it from then on
 
     def wrap(self, emit: Emit) -> Emit:
         def journalled(event: dict[str, Any]) -> None:
