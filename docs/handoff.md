@@ -76,8 +76,9 @@ The order the owner decided on 2026-12-05, in work order: the
 [025](../specs/025-segment-from-clicks/spec.md) alongside
 [028](../specs/028-first-run-and-error-polish/spec.md); then
 [026](../specs/026-clicks-and-masks-page/spec.md) and [027](../specs/027-store-view/spec.md); then
-[029](../specs/029-test-hardening/spec.md); then spec 032, run-ownership tests, beside 029 (draft
-[PR #92](https://github.com/cbgithub7/oneframe-lab/pull/92) is in progress); then step 7, the node
+[029](../specs/029-test-hardening/spec.md); then [032](../specs/032-run-ownership-tests/spec.md),
+run-ownership tests, beside 029 (approved 2026-12-08 (spec committed in
+[PR #92](https://github.com/cbgithub7/oneframe-lab/pull/92)); not started); then step 7, the node
 editor, as spec 031 "The canvas", drafting (Cody, 2026-12-08); then step 5. Spec 030, packaging,
 comes later, near a public release.
 
@@ -105,7 +106,7 @@ to set (below).
 | 3d | The memory model's larger-of, beside 3c: a formula that is the larger of several parts, and MoGe's working memory fitted again on photos up to 24 MP ([review of 2026-11-07](reviews/2026-11-07.md), decision 4) | [024](../specs/024-larger-of/spec.md) | decided and drafted 2026-11-12, its open question (the form in a manifest) answered as recommended; approved 2026-11-21; in progress ([PR #84](https://github.com/cbgithub7/oneframe-lab/pull/84)): tasks 1 to 3 landed, and task 4, the refit on a real card, is waiting on a local session |
 | 3b | The model store's view per runtime, in the Hugging Face layout, which TripoSR is the first to need | [027](../specs/027-store-view/spec.md) (003's view part) | not started |
 | 4 | SAM 2.1, and an object generator that needs a compiled extension (TripoSR or Hunyuan3D-2mini) | [025](../specs/025-segment-from-clicks/spec.md), [026](../specs/026-clicks-and-masks-page/spec.md) (segmentation); the object generator later | not started |
-| | Run-ownership tests, beside [029](../specs/029-test-hardening/spec.md) | 032 | draft [PR #92](https://github.com/cbgithub7/oneframe-lab/pull/92) is in progress |
+| | Run-ownership tests, beside [029](../specs/029-test-hardening/spec.md) | [032](../specs/032-run-ownership-tests/spec.md) | approved 2026-12-08 (spec committed in [PR #92](https://github.com/cbgithub7/oneframe-lab/pull/92)); not started |
 | 7 | The editor, grown from step 3's page: a canvas, variants side by side, the three.js and Spark viewer; wiring aids as the owner decides (roadmap) | 031, "The canvas" | drafting (Cody, 2026-12-08) |
 | 5 | Keep models loaded: a long-lived worker per runtime, sized by the load times steps 3 and 4 measure | 004 | not started |
 | 8 | The rest of 003 (import, a movable store, a queue, the page's part), and packaging (installer, two-tier uninstaller, signing, updates) | new; packaging is spec 030, near a public release | not started |
