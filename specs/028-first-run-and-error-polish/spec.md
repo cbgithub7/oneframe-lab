@@ -164,6 +164,11 @@ AC7 in the same PR (`npm audit`). AC6 a local session with `/local-session`, rep
 - Both an "Install everything this graph needs" action and the per-card Install buttons
   (owner decision 2026-12-05). Installer versus portable is 030, not this spec.
 - Free space is read through the existing `files.free_bytes`, not a second helper.
+- The first-run graph is a new shipped graph, `graphs/first-depth.json` (MoGe-2 alone, MIT), which
+  sorts first and so opens first; `first-light` stays byte for byte, since spec 031 relies on it.
+- AC1 is held by `scripts/check-docs.js` (`readmeProblems`, so `npm run check` holds it), its test
+  in `tests/app/docs.test.js`; the variables it requires are the `ONEFRAME_*` the code reads.
+- The README names what a person sets; `HF_ENDPOINT` replaces a token, which no download reads.
 
 ## Out of scope
 

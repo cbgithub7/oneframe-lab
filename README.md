@@ -1,122 +1,85 @@
 # Oneframe Lab
 
-A local playground for making 3D content from a single photo.
+Make 3D from a single photo, on your own PC. Oneframe Lab is a playground: you pick a photo, wire
+up models as nodes in a graph (depth, points, masks and more), press Run, and compare what each one
+makes side by side. Everything runs locally; nothing is uploaded, and nothing downloads unless you
+press Install or Download.
 
-Every method is a node: depth models, image-to-mesh and image-to-splat generators, segmentation,
-view synthesis, reconstruction from views, repair, and evaluation. A pipeline is a graph of nodes
-that a person builds, saves and shares. Nothing is hard-coded: adding a model is adding a folder
-with a `node.json` and its code.
+![The first page: a photo, MoGe-2 and its results side by side](docs/images/first-page.png)
 
-Two loops:
+Every command here works in PowerShell and in bash. A command's own options go after `--`, as in
+`npm run models:download -- depth.moge2`; that rule holds for every `npm run` command.
 
-1. **Generate.** Photo → any direct method: a 2.5D scene from depth, a mesh, a splat, segmented
-   objects placed in a scene.
-2. **Improve.** Photo, or a first result rendered along a camera path → synthesised extra views →
-   reconstruction → a better result, compared against the first.
+## Quick start (Windows, PowerShell)
 
-Everything runs on this PC. Nothing downloads during a run, and nothing downloads at all unless a
-person presses Download.
-
-## Status
-
-The engine (node manifests, typed ports, graph planning, a content-addressed cache, and a scheduler
-that runs nodes in-process or in their own runtime), the runtime manager (spec 001), fitting each
-node to the memory a machine has (spec 002), the model store (spec 003), the first model nodes,
-Depth Pro, MoGe-3 and MoGe-2 (spec 005), graphs as data (spec 015), and the first page (spec 017):
-a graph opened, changed and run, its runtimes installed and its files downloaded from the page's own
-offers, and its results side by side.
-[docs/handoff.md](docs/handoff.md) has the state and what comes next.
-
-## Layout
-
-| Folder | What |
-| --- | --- |
-| `app/` | Electron: `main/` (process, engine client), `preload/` (the only bridge), `renderer/` (the page, bundled into `dist/renderer/`) |
-| `engine/` | The Python engine, `oneframe` (Python 3.15, managed by uv) |
-| `nodes/` | Built-in nodes, one folder each |
-| `runtimes/` | The Python environments heavy nodes run in, one folder each |
-| `contracts/` | Data both sides read: port types, and the data root's layout |
-| `scripts/` | The checks (`check-versions.js`, `check-docs.js`, `test-guard.js`) and `tool.js`, which starts the command-line tools |
-| `graphs/` | The graphs that ship, starting points saved as data |
-| `tests/` | The app's node tests (`app/`) and the e2e test (`e2e/`) |
-| `docs/` | Architecture, writing a node, version policy |
-
-## Running
-
-Needs [Node](https://nodejs.org) (the version Electron bundles, pinned in `.node-version`) and [uv](https://docs.astral.sh/uv/)
-(0.13.5 or newer). uv fetches the right Python itself.
-
-```
+```powershell
+winget install -e --id Git.Git; winget install -e --id OpenJS.NodeJS.LTS; winget install -e --id astral-sh.uv
+# then open a new PowerShell window, so it finds them
+git clone https://github.com/cbgithub7/oneframe-lab; cd oneframe-lab
 npm install
-npm run engine:sync
 npm start
 ```
 
-## Commands
+On Linux (bash), install Git, [Node](https://nodejs.org) and [uv](https://docs.astral.sh/uv/)
+your usual way, then:
 
-The checks are the ones CI runs on Windows and Linux.
+```bash
+git clone https://github.com/cbgithub7/oneframe-lab && cd oneframe-lab
+npm install
+npm start
+```
 
-- `npm run check`: eslint, the page's types against the contract, tsc (JSDoc types,
-  `// @ts-check` in every JS file), node tests, and the docs check (every link in the docs leads
-  somewhere, every repo path they name exists outside specs and the dated reviews in
-  `docs/reviews/`, and no spec being worked on is over 200 lines without its "Decisions taken", or
-  over the length the owner allowed it)
-- `node scripts/protocol-types.js [--write]`: `app/protocol.d.ts`, the page's types, held to what
-  `contracts/protocol.json` gives, naming the lines that differ; `--write` writes it again, so a
-  change to the contract commits the file (spec 018)
-- `npm run engine:check`: ruff, ruff format, pyright, `runtime:check`, pytest
-- `npm run engine:check:fast`: the same without the tests that start the real uv to install an
-  environment (`real_uv`, marked by `engine/tests/conftest.py`); what the stop hook runs each turn
-- `npm run runtime:check [-- --every-runtime]`: each runtime's code, and its nodes', held to a
-  `ruff.toml` for its runtime's Python, and checked by pyright with that runtime's interpreter
-  where it is installed; with `--every-runtime`, one not installed is a failure (spec 005)
-- `npm run versions`: version policy
-- `npm run bench:runtime -- <id>`: install a runtime on this machine and write a report of what it
-  did (the numbers a hardware claim needs)
-- `npm run bench:fit -- <node> [--set k=v ...]...`: run a node at each group of settings and report
-  its estimates beside the peaks measured, the device's and the system's; with `--graph <file>`,
-  `<node>` is a step of that graph, fed its real inputs
-- `npm run bench:fit-check`: spec 002's hardware check on this machine's card, run from
-  `engine/tests/fit_check.py` with the test node beside it
-- `npm run models:pin -- [--nodes <folder>] <node>`: resolve a node's file sources to commits, fetch
-  each file through the model store, and write its size, sha256, format and `gated` into the manifest
-- `npm run models:download -- [--nodes <folder>] <node> [--checkpoint c | --all]`: fetch a node's
-  files into the store, as `models.download` does; Ctrl+C stops it and the next run resumes. Both
-  model tools wait up to 10 s for a store another process still holds (on Windows, npm gives the
-  prompt back before a stopped tool has ended)
-- `npm run diagnose`: one file in the data root's `reports/` to hand over when something failed:
-  versions, machine, runtimes, settings, what was learned, the latest journals and logs, with the
-  user's name taken out of every path and hub tokens scrubbed
-- `node scripts/test-guard.js [--write]`: no test or case removed, skipped, emptied or renamed
-  without a line in a spec the branch changed. It compares the engine's collected IDs with
-  `engine/tests/collected.txt` at the merge base, and fails when the list in the checkout differs
-  from the collection; `--write` rewrites it, so a change that adds or renames a test commits the
-  list
-- `node scripts/tool.js engine/tests/models/run_on_cpu.py`: CI's `models (cpu)` check, once every
-  runtime and every node's files are in: each node that runs in a runtime, fed the 512 px photo,
-  ends `done` on the processor with every valid depth between 0 and 1,000 m (spec 005)
-- The tools that open a data root (`bench:runtime`, `bench:fit`, `bench:fit-check`, `diagnose`,
-  `models:*`, `runtime:check`, `run_on_cpu.py`) start through `scripts/tool.js`, which keeps uv's
-  temporary files under that root
-- `npm run page:build`: the page, bundled by esbuild with three.js into `dist/renderer/`
-  (`scripts/page-build.js`), which the app loads; `npm start` and `npm run e2e` run it first
-- `npm run e2e`: the e2e test (`tests/e2e/`, `playwright.config.js`): Playwright starts the app on
-  an empty data root with the test nodes and graphs of `tests/app/fixtures/`, runs a graph and
-  stops one; on Linux it needs a display (`xvfb-run -a npm run e2e`), and in a container that runs
-  as root, `ONEFRAME_NO_SANDBOX=1`. It is not part of `npm run check`; CI runs it on both systems
-- `npm start`: the app (needs `npm run engine:sync` once); `ONEFRAME_NODES` and `ONEFRAME_GRAPHS`
-  add folders of the person's own nodes and graphs ([docs/nodes.md](docs/nodes.md#folders-of-your-own))
+`npm install` and the first `npm start` fetch about 0.5 GB: Electron, and the Python 3.15 and
+packages the engine runs on, which uv fetches by itself. A Python already on your PC is not used,
+and there is no separate setup step.
 
-## Documents
+## Your first run
 
-- [AGENTS.md](AGENTS.md): the rules and the way work is done, for people and agents, each with what holds it
-- [specs/README.md](specs/README.md): how a change goes from spec to merged PR
-- [docs/handoff.md](docs/handoff.md): what it is, what is done, what comes next and what is in the way
-- [docs/roadmap.md](docs/roadmap.md): what is decided or found but parked
-- [docs/architecture.md](docs/architecture.md): how the parts fit, and the rules that keep them apart
-- [docs/nodes.md](docs/nodes.md): writing a node
-- [docs/runtimes.md](docs/runtimes.md): writing a runtime
-- [docs/versions.md](docs/versions.md): the version policy
+1. The app opens "A first look: MoGe-2's depth and points". Press **Pick a photo** on the Photo
+   card and choose any photo.
+2. Press **Install everything this graph needs**. It shows what it will fetch and how big it is,
+   and checks your drive has room first:
+    - the MoGe runtime, the Python environment the model runs in: about 4.7 GB with an NVIDIA card,
+      about 0.8 GB without one;
+    - MoGe-2's weights: 1.3 GB (`1,323,815,904` bytes).
+
+   Each card also has its own Install or Download button, for one thing at a time.
+3. Press **Run**. The points and the depth appear on the right; drag the points to turn them.
+
+MoGe-2 is under the MIT licence, so the first graph is free to use for anything. Other models keep
+their own licences, which each card shows; some are for non-commercial use only. The app never
+bundles a model's weights: they come from the model's own page when you press Download.
+
+## Settings you can change
+
+Set these before `npm start`. In PowerShell they last for that window; in bash, for that shell.
+
+| What | PowerShell | bash |
+| --- | --- | --- |
+| Where everything is kept: runtimes, weights, results, logs (default: `%LOCALAPPDATA%\OneframeLab-dev`, or `~/.local/share/oneframe-lab-dev`) | `$env:ONEFRAME_DATA = "D:\OneFrame"` | `export ONEFRAME_DATA=/data/oneframe` |
+| The uv to use, when it is not on your `PATH` | `$env:ONEFRAME_UV = "C:\Tools\uv.exe"` | `export ONEFRAME_UV=/opt/uv/uv` |
+| Folders of your own nodes ([writing a node](docs/nodes.md#folders-of-your-own)); several are separated by `;` on Windows, `:` on Linux | `$env:ONEFRAME_NODES = "D:\my-nodes"` | `export ONEFRAME_NODES=/home/me/my-nodes` |
+| Folders of your own graphs | `$env:ONEFRAME_GRAPHS = "D:\my-graphs"` | `export ONEFRAME_GRAPHS=/home/me/my-graphs` |
+| Only in a container that runs as root, where Chromium's sandbox cannot start | `$env:ONEFRAME_NO_SANDBOX = "1"` | `export ONEFRAME_NO_SANDBOX=1` |
+| A mirror of Hugging Face to download weights from, if you use one | `$env:HF_ENDPOINT = "https://hf-mirror.example"` | `export HF_ENDPOINT=https://hf-mirror.example` |
+
+To unset one: `Remove-Item Env:ONEFRAME_DATA` in PowerShell, `unset ONEFRAME_DATA` in bash.
+
+## When something goes wrong
+
+- **The drive is full.** Install and Download check first, and say how much they need, how much is
+  free and on which drive. Free some space, or set `ONEFRAME_DATA` to a folder on another drive.
+- **"uv was not found".** Install uv (above), open a new window, or set `ONEFRAME_UV` to its path.
+- **PowerShell says running scripts is disabled.** Type `npm.cmd` where it says `npm`, or allow
+  your own scripts once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+- **Anything else.** `npm run diagnose` writes one file, with your user name taken out of every
+  path, to attach to an issue; it says where.
+
+## For developers
+
+How it is built, the checks, the developer tools and their exit codes are in
+[docs/development.md](docs/development.md). Start with [AGENTS.md](AGENTS.md) for the rules and
+[docs/handoff.md](docs/handoff.md) for where the work stands.
 
 ## Licence
 

@@ -2,7 +2,7 @@
 
 Each task leaves `npm run check` and `npm run engine:check` green. Tick as they land.
 
-- [ ] 1. **README and docs.** Split the user README from developer docs (move, do not delete);
+- [x] 1. **README and docs.** Split the user README from developer docs (move, do not delete);
   PowerShell-first quick start, sizes, env vars, the `--` rule, `engine:sync` dropped from
   first-run. AC1.
 - [ ] 2. **Developer CLI**: `--help`, human output, long operations state size, destination

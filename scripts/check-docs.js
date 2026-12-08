@@ -109,9 +109,87 @@ export function linkTargets(text) {
     .map((t) => t.split("#")[0]);
 }
 
+/** The variables the app sets for its own engine, which a person never sets. */
+const INTERNAL_VARIABLES = new Set(["ONEFRAME_ROOT"]);
+/** The longest quick start the README may open with (spec 028, requirement 1). */
+export const QUICK_START_MAX_LINES = 5;
+
 /**
- * Every problem in the docs under `root`: a link or a backticked path to nothing, and a spec being
- * worked on that is too long.
+ * Every `ONEFRAME_*` variable the app, the scripts and the engine read, but those the app sets for
+ * its own engine.
+ * @param {string} root
+ * @returns {string[]}
+ */
+export function personVariables(root) {
+  /** @type {Set<string>} */
+  const found = new Set();
+  /** @param {string} dir */
+  const walk = (dir) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(js|py)$/.test(entry.name)) {
+        for (const m of readFileSync(full, "utf8").matchAll(/\bONEFRAME_[A-Z_]*[A-Z]\b/g)) found.add(m[0]);
+      }
+    }
+  };
+  for (const dir of ["app/main", "scripts", "engine/src"]) walk(path.join(root, dir));
+  return [...found].filter((v) => !INTERNAL_VARIABLES.has(v)).sort();
+}
+
+/**
+ * Why the README is not a person's first-run guide (spec 028, AC1), checked by its structure and the
+ * facts it must hold, never word for word: it opens with what the app is and a screenshot, before
+ * any section; states the `npm run <tool> -- <args>` rule there, once; its quick start is a
+ * PowerShell block of at most QUICK_START_MAX_LINES lines, with a bash one beside it, and names the
+ * first download's size; nothing asks for `engine:sync`; every variable a person may set has its
+ * PowerShell and bash forms, and none the bash-only `VAR=x cmd` form; and the developer content it
+ * moved out lives under docs/ and is linked.
+ * @param {string} text the README @param {string} root @param {string[]} variables `personVariables(root)`
+ * @returns {string[]}
+ */
+export function readmeProblems(text, root, variables) {
+  const problems = [];
+  const top = text.split(/^## /m)[0];
+  if (!/^# \S/.test(text)) problems.push("does not open with the app's name as its title");
+  if (top.replace(/^# .*$/m, "").replace(/!\[[^\]]*\]\([^)]*\)/g, "").trim().split(/\s+/).length < 20) {
+    problems.push("does not say what the app is before its first section");
+  }
+  const shot = /!\[[^\]]+\]\(([^)\s]+\.(?:png|jpg|webp))\)/.exec(top);
+  if (!shot) problems.push("has no screenshot before its first section");
+  else if (!existsSync(path.join(root, shot[1]))) problems.push(`its screenshot ${shot[1]} does not exist`);
+  if (!/`npm run [^`]*-- [^`]*`/.test(top) || !/after `--`/.test(top)) {
+    problems.push("does not state the `npm run <tool> -- <args>` rule before its first section");
+  }
+  if ((text.match(/after `--`/g) ?? []).length > 1) problems.push("states the `--` rule more than once");
+  const quick = /^## Quick start[^\n]*\n([\s\S]*?)(?=^## )/m.exec(text)?.[1] ?? "";
+  const blocks = [...quick.matchAll(/^```(\w*)\n([\s\S]*?)^```/gm)].map((m) => ({ lang: m[1], lines: m[2].trimEnd().split("\n") }));
+  if (blocks[0]?.lang !== "powershell") problems.push("its quick start does not begin with a PowerShell block");
+  else if (blocks[0].lines.length > QUICK_START_MAX_LINES) {
+    problems.push(`its quick start is ${blocks[0].lines.length} lines; at most ${QUICK_START_MAX_LINES}`);
+  }
+  if (!blocks.some((b) => b.lang === "bash")) problems.push("its quick start has no bash form");
+  const firstRun = /^## Your first run[^\n]*\n([\s\S]*?)(?=^## )/m.exec(text)?.[1] ?? "";
+  if (!/\bMoGe-2\b/.test(firstRun) || !/\b1\.3 GB\b/.test(firstRun)) problems.push("its first run does not name MoGe-2's download size (1.3 GB)");
+  if (/engine:sync/.test(text)) problems.push("asks for engine:sync, which npm start does not need");
+  for (const name of variables) {
+    if (!text.includes(`$env:${name} = `)) problems.push(`does not give ${name}'s PowerShell form ($env:${name} = ...)`);
+    if (!text.includes(`export ${name}=`)) problems.push(`does not give ${name}'s bash form (export ${name}=...)`);
+  }
+  const inline = /(?:^|[\s`])((?:ONEFRAME|HF)_[A-Z_]+=\S*) +(?:npm|node|npx|xvfb-run|electron)\b/m.exec(text);
+  if (inline) problems.push(`sets ${inline[1].split("=")[0]} in the bash-only form \`${inline[1]} <command>\``);
+  if (!/\]\(docs\/development\.md\)/.test(text)) problems.push("does not link the developer docs (docs/development.md)");
+  else if (!existsSync(path.join(root, "docs", "development.md"))
+    || !/^## Commands$/m.test(readFileSync(path.join(root, "docs", "development.md"), "utf8"))) {
+    problems.push("its developer docs (docs/development.md) have no Commands section");
+  }
+  return problems;
+}
+
+/**
+ * Every problem in the docs under `root`: a link or a backticked path to nothing, a spec being
+ * worked on that is too long, and a README that is not a first-run guide.
  * @param {string} root
  * @returns {{ docs: number, problems: string[] }}
  */
@@ -124,6 +202,9 @@ export function checkDocs(root) {
     const rel = path.relative(root, file).split(path.sep).join("/");
     if (rel.startsWith("specs/_template/")) continue;
     const text = readFileSync(file, "utf8");
+    if (rel === "README.md") {
+      for (const why of readmeProblems(text, root, personVariables(root))) problems.push(`README.md: ${why}`);
+    }
     for (const target of linkTargets(text)) {
       if (!existsSync(path.resolve(path.dirname(file), target))) problems.push(`${rel}: link to ${target}, which does not exist`);
     }
