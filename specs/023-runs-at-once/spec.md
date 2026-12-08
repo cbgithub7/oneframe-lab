@@ -185,11 +185,13 @@ ending done, with their peaks and the free system memory before each, in
 - Added beside the criteria's tests: `test_a_place_whose_wait_ends_leaves_the_line`,
   `test_a_step_that_tries_the_processor_first_goes_beside_a_card_run` (`test_scheduler.py`) and
   `test_a_journal_still_open_is_never_pruned` (`test_journal.py`), each for a review's fix.
-
 - The PR's review (task 8): a run's place is the order Run was pressed, as the answers come, or
-  the next for a run.start that comes first; a refusal is a notice the person's next click, change
-  or submit clears; `reading.json` that will not go is written empty, its count changed under one
-  lock and written under another, newest last.
+  the next for a run.start that comes first (superseded by task 9, below); a refusal is a notice
+  the person's next click, change or submit clears; `reading.json` that will not go is written
+  empty, its count changed under one lock and written under another, newest last.
+- The PR's second review (task 9): a run's place is its press's number, which the page knows; a
+  run.start that more than one press could own is held, with its run's later events, until the
+  answer names it, since an answer and the next run's run.start can arrive in one read.
 
 ## Out of scope
 
