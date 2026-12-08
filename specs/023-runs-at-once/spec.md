@@ -97,7 +97,7 @@ the runs it stopped.
 **The page** (`main.js`, `run-view.js`): Run and Run to here stay enabled while a run goes. The run
 view keeps each step's state from the newest run that named it in its `run.start`, so an older
 run's late events do not overwrite a newer one's. `node.queued` is a phase of its own, `queued`
-("Queued for the card, behind Depth"); the page's `waiting` keeps meaning "not reached yet". Stop
+("Queued for card 1, behind Depth"); the page's `waiting` keeps meaning "not reached yet". Stop
 stops every run this page started (open question 2).
 
 **Docs:** architecture.md (Events: `node.queued`, several runs; the server's opening lines; the
@@ -166,9 +166,9 @@ ending done, with their peaks and the free system memory before each, in
 - A runtime several runs use is refused naming each of them.
 - The page follows a run.start it did not expect only while a press waits for one, so a run this
   page did not start is never followed; Run's answer marks its run as expected if it comes first.
-- A queued card's words: "Queued for the card (the processor, the engine), behind <step>", with
-  "(another run)" and an item where they apply; for the same work, "<step> is making the same
-  result".
+- A queued card's words: "Queued for card <n> (the processor, the engine), behind <step>", the
+  card counted from 1 (card 0 is "card 1"; "the card" only when none is named), with "(another
+  run)" and an item where they apply; for the same work, "<step> is making the same result".
 - The bar says how many runs are going when more than one is, and the newest run's ending once
   none is.
 - The slot a step takes first is that of the first of its devices this machine has, in the
