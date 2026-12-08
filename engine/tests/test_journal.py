@@ -446,3 +446,35 @@ def test_a_file_two_writers_open_stays_listed_until_both_are_done(tmp_path: Path
         thread.join(10)
     idents = {str(thread.ident) for thread in threads}
     assert {name.split("-")[1] for name in names} == idents, names
+
+
+def test_an_attempts_own_prune_keeps_the_log_an_earlier_attempt_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step's retry writes to the same log as its first attempt (`<run>-<step>.log`): the prune
+    the retry makes before it opens the log never takes that log, however old it is among the
+    others, so the first attempt's lines stay beside the retry's (spec 023's fix-up, round 2)."""
+    monkeypatch.setattr(journal, "STEP_LOGS_KEEP", 2)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    first = logs / "r-s.log"
+    first.write_text("the first attempt\n", encoding="utf-8")
+    os.utime(first, ns=(10**9, 10**9))  # the oldest
+    for n in range(3):
+        (logs / f"other-{n}.log").write_text("x\n", encoding="utf-8")
+    folder = tmp_path / "node"
+    folder.mkdir()
+    code = "import sys\n\ndef run(ctx):\n    print('the retry', file=sys.stderr)\n"
+    (folder / "node.py").write_text(code, encoding="utf-8")
+    job = Job(
+        node="test.log",
+        folder=folder,
+        entry="node.py:run",
+        out_dir=tmp_path / "out",
+        run="r",
+        step="s",
+        attempt=2,
+    )
+    ProcessExecutor(Path(sys.executable), log_dir=logs).execute(job, lambda _e: None, threading.Event())
+    kept = first.read_text(encoding="utf-8")
+    assert "the first attempt" in kept and "the retry" in kept, kept

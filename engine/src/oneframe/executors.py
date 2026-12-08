@@ -113,14 +113,17 @@ def _trace() -> str:
 
 class _Tail:
     """A child's stderr, line by line: the last lines kept for a failure's report, every one in the
-    step's log. A log that cannot be opened costs the log, never the run."""
+    step's log. Its log is listed as open first, then the old logs are pruned, then it is opened, so
+    the prune never takes the log an earlier attempt of the step wrote. A log that cannot be opened
+    costs the log, never the run."""
 
     def __init__(self, log: Path | None):
         self.lines: deque[str] = deque(maxlen=80)
         self._handle = None
         self._log = log
         if log is not None:
-            writing(log)  # before it exists: another run's prune never finds it unlisted
+            writing(log)  # before it exists: no prune, this one's or another run's, finds it unlisted
+            prune_step_logs(log.parent)
             try:
                 self._handle = log.open("a", encoding="utf-8")
             except OSError as exc:
@@ -181,7 +184,6 @@ class ProcessExecutor:
         log = None
         if self.log_dir:
             self.log_dir.mkdir(parents=True, exist_ok=True)
-            prune_step_logs(self.log_dir)
             log = self.log_dir / f"{job.run or 'run'}-{job.step or 'node'}.log"
         tail = _Tail(log)
         try:
