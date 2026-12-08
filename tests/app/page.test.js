@@ -12,7 +12,7 @@ import { feeds, isSet, openGraph, resetParam, setParam } from "../../app/rendere
 import { readNpz } from "../../app/renderer/npz.js";
 import {
   KINDS, REFUSALS, failureText, going, held, jobView, offerFor, refused, runView, slotText, started, starting, statusLine,
-  stopLabel, stoppedPress, stopping,
+  saysNotStarted, stopLabel, stoppedPress, stopping,
 } from "../../app/renderer/run-view.js";
 import { REPO_ROOT } from "../../app/main/paths.js";
 
@@ -425,6 +425,32 @@ test("Stop before a run starts says the run was stopped, never nothing", () => {
   state = runView(state, { event: "run.start", run: "late", order: ["one"], notes: [] });
   state = runView(state, { event: "run.stopped", run: "late", step: "one" });
   assert.deepEqual(statusLine(state), { state: "", text: "The run was stopped." });
+});
+
+test("a press Stop took off the engine's queue is not told as not started", () => {
+  // Round 3: Run, then Stop before its run.start; the engine answers the graph.run empty (taken off
+  // its queue). The page tells no "The run was not started.", and the bar says the run was stopped.
+  let state = starting();
+  const press = state.pressed;
+  const before = state;
+  state = stopping(state);
+  state = refused(state, before, press); // main.js's notStarted, on the empty answer
+  const notice = saysNotStarted(state, press) ? { state: "", text: REFUSALS.notStarted } : null;
+  assert.equal(notice, null, "no notice is told for a press the person stopped");
+  assert.deepEqual(statusLine(state, notice), { state: "", text: "The run was stopped." });
+});
+
+test("a press made after a Stop, answered empty, is told as not started", () => {
+  // Round 3: the Stop covered an earlier press; this one came after it, so the empty answer is the
+  // engine's (its close), not the person's Stop: the page tells "The run was not started."
+  let state = stopping(starting());
+  state = starting(state);
+  const press = state.pressed;
+  const before = state;
+  state = refused(state, before, press);
+  const notice = saysNotStarted(state, press) ? { state: "", text: REFUSALS.notStarted } : null;
+  assert.deepEqual(notice, { state: "", text: "The run was not started." }, "the empty answer is told");
+  assert.deepEqual(statusLine(state, notice), notice, "and the bar shows it");
 });
 
 test("a refusal stays in the bar until the person acts", () => {
