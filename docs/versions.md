@@ -10,12 +10,15 @@ decision someone made for a stated reason, not something that happened because n
    exactly what is committed.
 2. **Latest stable, checked by a machine.** `npm run versions` compares every pin with its latest
    release: npm packages, the engine's Python packages, the engine's Python minor version, uv,
-   the Node LTS line, and every GitHub Action. It runs in full on every push to `main` and every
-   Monday. On other branches and pull requests it runs with `--rules-only`: the rules a change can
-   break (exact pins, actions pinned by commit, Node and `engines` agreeing, every workflow's
+   the Node version the pinned Electron bundles (`.node-version`, `engines.node`), and every
+   GitHub Action. It runs in full on every push to `main` and every Monday. On other branches and
+   pull requests it runs with `--rules-only`: the rules a change can break (exact pins, actions
+   pinned by commit, `.node-version`, `engines.node` (the version after `>=`) and the Node version
+   bundled by the pinned Electron agreeing, `@types/node` on that Node major, every workflow's
    `setup-uv` installing the uv `engine/pyproject.toml` requires, exceptions naming what is pinned)
    still fail, but being behind the latest release does not, so an upstream release never turns
-   unrelated work red. Run it yourself before adding a dependency.
+   unrelated work red. Being behind the latest Node LTS is not a failure, on a pull request or on
+   `main`. Run it yourself before adding a dependency.
 3. **Fourteen days of grace.** A new release has 14 days for Dependabot's pull request to be merged.
    After that the check fails. Releases without a date (a new Python minor, an action tag) get no
    grace: the check fails at once and someone decides.
@@ -33,8 +36,8 @@ decision someone made for a stated reason, not something that happened because n
 | --- | --- | --- |
 | Engine Python | The newest stable CPython minor that uv can install | The engine imports no model libraries, so nothing holds it back |
 | Model runtimes | The newest Python and torch each family's code and wheels support, per runtime, backed by a `bench:runtime` report. A build may keep an older torch line for cards a newer one drops | 3D research code often ships compiled wheels for older Pythons and torch lines only, and a new torch line can drop older cards; each runtime states its reason |
-| Node | The current LTS line (`.node-version`, `engines.node`) | Electron's bundled Node follows the LTS line |
-| `@types/node` | The newest release for the Node major the app runs on; another major fails `npm run versions` on any pull request, and Dependabot skips its majors | Types must describe the Node the code actually runs on, not a newer one |
+| Node | The Node version bundled by the pinned Electron (`.node-version`, `engines.node`) | The app runs Electron's Node, not the latest Node LTS. When Electron is upgraded, these pins follow that release's bundle. |
+| `@types/node` | The newest release for the Node major the app runs on; another major fails `npm run versions` on any pull request, and Dependabot skips its majors | Types must describe Electron's bundled Node, the Node the code actually runs on, not a newer one |
 | Electron | The newest stable release | Electron supports only its three newest majors; staying current is the main security measure |
 | GitHub Actions | The newest tag, pinned by commit hash with the version in a comment | A tag can be moved; a commit cannot |
 
@@ -55,4 +58,6 @@ decision someone made for a stated reason, not something that happened because n
 - **An Electron upgrade** also checks, on Linux, that the single-instance socket still lies at
   `$TMPDIR/scoped_dirXXXXXX/SingletonSocket` (`SOCKET_SUFFIX` in `app/main/boot.js`): start the app
   headless with a 70-byte `TMPDIR` and see it run. A longer name in a new Electron would make a long
-  `TMPDIR` crash the app at start.
+  `TMPDIR` crash the app at start. A bump that changes the bundled Node also bumps `.node-version`
+  and `engines.node` in the same change; `--rules-only` fails until the three agree. Electron's own
+  row is unchanged: the newest stable release, with the fourteen-day grace.

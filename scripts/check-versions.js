@@ -8,20 +8,25 @@
 // stays old just because nobody looked.
 //
 // Checked: npm devDependencies, the engine's direct Python dependencies (as locked), the engine's
-// Python minor version, the uv the engine requires, the Node LTS the project targets and the
-// matching @types/node, every GitHub Action (pinned by commit, with the version in a comment), and
-// the uv each workflow installs, which must be the engine's.
+// Python minor version, the uv the engine requires, the Node version the pinned Electron bundles
+// (.node-version and engines.node) and the matching @types/node, every GitHub Action (pinned by
+// commit, with the version in a comment), and the uv each workflow installs, which must be the
+// engine's.
 //
 // With --rules-only, only the rules a change can break fail the check: exact pins, actions pinned
-// by commit, .node-version matching engines.node, @types/node on engines.node's major, the
-// workflows' uv matching the engine's, and exceptions that name what is pinned. Being
-// behind the latest release, or an exception's date passing, is left to the run on main and the
-// weekly run, so an upstream release never turns an unrelated pull request red.
+// by commit, .node-version, engines.node and Electron's bundled Node agreeing, @types/node on that
+// Node major, the workflows' uv matching the engine's, and exceptions that name what is pinned.
+// Being behind the latest release, or an exception's date passing, is left to the run on main and
+// the weekly run, so an upstream release never turns an unrelated pull request red. Being behind
+// the latest Node LTS is not a failure on any run: this project's Node is Electron's bundle.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+const ELECTRON_RELEASES = "https://releases.electronjs.org/releases.json";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GRACE_DAYS = 14;
@@ -86,7 +91,7 @@ async function npmRows() {
     const meta = await json(`https://registry.npmjs.org/${name.replace("/", "%2F")}`);
     let latest = meta["dist-tags"].latest;
     if (name === "@types/node") {
-      // Types follow the Node the app runs on (Electron's bundled Node, the same LTS major as
+      // Types follow the Node the app runs on (Electron's bundled Node, the major of
       // engines.node), not the newest Node.
       const major = String(pkg.engines.node).match(/(\d+)/)?.[1];
       latest = Object.keys(meta.versions).filter((v) => v.startsWith(`${major}.`) && !v.includes("-"))
@@ -188,15 +193,110 @@ function pythonVersionRow() {
   return { area: "python", name: "engine Python", pinned, latest };
 }
 
-/** The Node LTS line, against engines.node and .node-version. */
+/**
+ * The `node` field of one exact Electron release in the official index. Empty when that release
+ * is absent or names no Node.
+ * @param {Array<{ version?: string, node?: string }> | unknown} releases
+ * @param {string} electronVersion devDependencies.electron, an exact version
+ * @returns {string}
+ */
+export function bundledNodeVersion(releases, electronVersion) {
+  if (!Array.isArray(releases)) return "";
+  const hit = releases.find((r) => r?.version === electronVersion);
+  return typeof hit?.node === "string" ? hit.node.replace(/^v/, "") : "";
+}
+
+/**
+ * .node-version, engines.node (the version after >=) and the Node the pinned Electron bundles
+ * must be the same version. A newer Node LTS is not a failure. Null when the three agree.
+ * @param {string} nodeVersion .node-version, trimmed
+ * @param {string} enginesNode package.json's engines.node
+ * @param {string} bundledNode the pinned Electron's node field; empty when it is missing
+ * @returns {{ status: string, note: string, rule: boolean } | null}
+ */
+export function nodeFollowsElectron(nodeVersion, enginesNode, bundledNode) {
+  const bare = (/** @type {string} */ value) => String(value ?? "").trim().replace(/^v/, "");
+  const pin = bare(nodeVersion);
+  const engines = bare(String(enginesNode ?? "").replace(/^>=\s*/, ""));
+  const bundled = bare(bundledNode);
+  if (!pin || !engines || pin !== engines) {
+    return {
+      status: "fail",
+      rule: true,
+      note: `.node-version (${pin || "missing"}) and engines.node (${enginesNode || "missing"}) disagree`,
+    };
+  }
+  if (!bundled) {
+    return { status: "fail", rule: true, note: "the pinned Electron's bundled Node is missing" };
+  }
+  if (pin !== bundled) {
+    return {
+      status: "fail",
+      rule: true,
+      note: `.node-version (${pin}) is not the Node ${bundled} the pinned Electron bundles`,
+    };
+  }
+  return null;
+}
+
+/**
+ * Node from the installed Electron binary, only when that binary is the pinned version.
+ * @param {string} electronVersion
+ * @returns {string} empty when Electron is not installed or is a different version
+ */
+function installedElectronNode(electronVersion) {
+  try {
+    const binary = createRequire(path.join(ROOT, "package.json"))("electron");
+    if (typeof binary !== "string" || !binary) return "";
+    const reported = execFileSync(binary, ["--version"], { encoding: "utf8" }).trim().replace(/^v/, "");
+    if (reported !== electronVersion) return "";
+    return execFileSync(binary, ["-e", "process.stdout.write(process.versions.node)"], {
+      encoding: "utf8",
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    }).trim().replace(/^v/, "");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The Node bundled by one exact Electron version. The releases index is the source; the
+ * installed binary is used only when that index cannot be fetched, because the versions job
+ * does not install npm packages before it runs.
+ * @param {string} electron
+ * @returns {Promise<string>}
+ */
+async function electronBundledNode(electron) {
+  try {
+    const index = await json(ELECTRON_RELEASES);
+    const bundled = bundledNodeVersion(index, electron);
+    if (!bundled) {
+      throw new Error(`Electron ${electron} is missing from ${ELECTRON_RELEASES}, so its bundled Node is unknown.`);
+    }
+    return bundled;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes("is missing from")) throw error;
+    const fromBinary = installedElectronNode(electron);
+    if (!fromBinary) throw error;
+    return fromBinary;
+  }
+}
+
+/**
+ * The Node the pinned Electron bundles. Latest for this row is that bundle, not the Node LTS
+ * line.
+ * @returns {Promise<{ area: string, name: string, pinned: string, latest: string }>}
+ */
 async function nodeRow() {
   const pkg = JSON.parse(read("package.json"));
-  const pinned = read(".node-version").trim();
-  const engines = String(pkg.engines.node).replace(/^>=/, "");
-  if (engines !== pinned) throw new Error(`.node-version (${pinned}) and engines.node (${pkg.engines.node}) disagree.`);
-  const index = await json("https://nodejs.org/dist/index.json");
-  const lts = index.find((/** @type {any} */ r) => r.lts);
-  return { area: "tool", name: "Node (LTS)", pinned, latest: lts.version.replace(/^v/, ""), released: lts.date };
+  const pinned = read(".node-version").trim().replace(/^v/, "");
+  const electron = String(pkg.devDependencies?.electron ?? "");
+  if (!/^\d+\.\d+\.\d+$/.test(electron)) {
+    throw new Error(`devDependencies.electron is pinned as ${electron || "nothing"}; the Node check needs an exact version.`);
+  }
+  const bundled = await electronBundledNode(electron);
+  return { area: "tool", name: "Node (Electron)", pinned, latest: bundled };
 }
 
 /**
@@ -258,6 +358,7 @@ async function main() {
   const rows = raw.map((r) => ({
     ...r,
     ...((r.name === "@types/node" && typesFollowNode(r.pinned, enginesNode))
+      || (r.name === "Node (Electron)" && nodeFollowsElectron(r.pinned, enginesNode, r.latest))
       || judge({ ...r, exception: exceptions.get(r.name), now })),
   }));
   const width = Math.max(...rows.map((r) => r.name.length));

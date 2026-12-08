@@ -43,7 +43,7 @@ offers, and its results side by side.
 
 ## Running
 
-Needs [Node](https://nodejs.org) (the LTS in `.node-version`) and [uv](https://docs.astral.sh/uv/)
+Needs [Node](https://nodejs.org) (the version Electron bundles, pinned in `.node-version`) and [uv](https://docs.astral.sh/uv/)
 (0.13.5 or newer). uv fetches the right Python itself.
 
 ```
