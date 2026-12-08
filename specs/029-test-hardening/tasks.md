@@ -25,3 +25,9 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
   card; does not download weights unless `files.free_bytes` on the models/data path is
   enough (faked in tests); no sleep as the only wait; no retries masking flakes. AC6.
   Docs, `collected.txt`, the full checks, `/code-review`.
+- [ ] 7. **The #79 round-3 leftovers.** Folds the QA Lead's 2026-12-08 #79
+  leftovers. AC9 to AC13, each mutation-checked so its test fails on an
+  assertion: a `run.start` nothing is pending for is held while a press is
+  taken; the `main.js` glue is under test; the bar follows the newest
+  surviving run; R-b is what the person sees; an Electron e2e for events that
+  arrive before a run is owned.
