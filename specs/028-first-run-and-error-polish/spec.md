@@ -178,6 +178,22 @@ AC7 in the same PR (`npm audit`). AC6 a local session with `/local-session`, rep
 - An `ONEFRAME_UV` naming no file finds no uv (`paths.findUv`), and PATH is not tried behind
   the person's back; `uvMissing` words it for the app and `tool.js` alike.
 - `models:pin` prints no JSON; its tests read the pin.done event from the journal it writes.
+- A new engine method, `graph.needs` (`oneframe/needs.py`), answers what a graph lacks, sizes and
+  the space refusal, alone and together: the engine knows each step's files and runtime build.
+- A runtime's size is its build's `disk_mb`, said "not yet measured" until a bench report gives
+  it; none is added here, since a definition's edit makes installed runtimes out of date.
+- An unavailable action is `aria-disabled` (it keeps the keyboard's focus) and described by a
+  tooltip shown on hover and focus; a press of it is refused before any handler hears it.
+- The can't-run check runs on the page from the form model, answering at once; the engine's plan
+  says the same thing in the same words (`graph.py`) when Run is pressed.
+- Ids and facets sit behind a "Technical details" toggle; port types show their name, the full type
+  on hover. Under 1000 px wide the cards sit beside a 200 px catalogue, with the results below.
+- A notice is `success` only for what an action did ("Saved as …"); a keyboard shortcut is a key
+  with Ctrl, Alt or the system key, or Escape.
+- Runtime failures name the runtime by its title and say what to do once, as `next`; several
+  runs using a runtime read "2 runs are using this runtime.".
+- "Install everything" starts the runtimes, then the files, one at a time, and stops at a failure.
+- Tasks 3 to 6 landed as two commits, the engine's and the page's: `main.js` holds all four.
 
 ## Out of scope
 

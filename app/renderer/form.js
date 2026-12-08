@@ -100,3 +100,36 @@ export function readControl(control, input) {
   }
   return { value: text };
 }
+
+/**
+ * @typedef {{ step: string, control: string, text: string, where: string }} Blocker what keeps a
+ *   graph from running: `text` what is missing, by the label the card shows ("Photo still needs a
+ *   file."); `where` where to mend it ("Pick one on the Photo card."); `control` the param's name
+ */
+
+/**
+ * What keeps the graph from running that the page sees at once, before the engine is asked
+ * (spec 028, requirement 4): each param with no value and no default. The engine's plan checks
+ * the rest when Run is pressed, and says it in the same words (graph.py).
+ * @param {(node: string) => Manifest | undefined} manifestOf
+ * @param {Graph} graph @param {(step: string) => string} cardOf a step's card, as its heading reads
+ * @returns {Blocker[]}
+ */
+export function cannotRun(manifestOf, graph, cardOf) {
+  /** @type {Blocker[]} */
+  const found = [];
+  for (const [step, row] of Object.entries(graph.nodes)) {
+    const manifest = manifestOf(row.node);
+    if (!manifest) continue;
+    for (const control of formModel(manifest, graph, step)) {
+      if (control.value !== null && control.value !== undefined) continue;
+      const file = control.type === "file";
+      found.push({
+        step, control: control.name,
+        text: `${control.label} still needs ${file ? "a file" : "a value"}.`,
+        where: `${file ? "Pick one" : "Set it"} on the ${cardOf(step)} card.`,
+      });
+    }
+  }
+  return found;
+}

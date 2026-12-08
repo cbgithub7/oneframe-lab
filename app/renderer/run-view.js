@@ -44,7 +44,9 @@ import { sizeText } from "./words.js";
  * @typedef {{ cards: Record<string, Card | undefined>, owner: Record<string, string | undefined> }} Took
  *   the cards and owners of the steps a run took, as they were before, each card kept up to date
  *   with what its owner says since, should its press's answer name another run
- * @typedef {{ state: string, text: string }} Line the bar's words and their state (`data-state`)
+ * @typedef {{ state: string, text: string, success?: boolean }} Line the bar's words and their state
+ *   (`data-state`); `success`: a notice of what the person's action did ("Saved as …"), which a run's
+ *   end replaces, where a refusal or a warning stays until the person acts (spec 028)
  */
 
 /**
@@ -92,12 +94,14 @@ export function idle() {
 }
 
 /**
- * Another graph opened: no card is kept, but the runs still going are followed to their end, so
- * Stop still stops them.
+ * Another graph opened, or a new one: no card is kept, nor how the last run ended, which was of
+ * the graph before (spec 028: New clears a stale failure); the runs still going are followed to
+ * their end, so Stop still stops them and the bar still counts them.
  * @param {RunState} state @returns {RunState}
  */
 export function cleared(state) {
-  return { ...state, cards: {}, owner: {}, took: {} };
+  const { failure: _failure, ...rest } = state;
+  return { ...rest, cards: {}, owner: {}, took: {}, ended: null, stopping: going(state) ? state.stopping : 0 };
 }
 
 /**
@@ -285,17 +289,55 @@ export function statusLine(state, notice = null) {
   return null;
 }
 
+/**
+ * The bar's notice once a run has ended: a success notice gives way to the run's end line; a
+ * refusal or a warning stays until the person acts (spec 028, requirement 8).
+ * @param {Line | null} notice @returns {Line | null}
+ */
+export function afterRunEnd(notice) {
+  return notice?.success ? null : notice;
+}
+
+/** The events that end a run. */
+export const RUN_ENDS = new Set(["run.done", "run.failed", "run.stopped"]);
+
+/**
+ * Whether a key pressed is the person acting, as a click, a change or a submit is (spec 028): a
+ * shortcut, a key with Ctrl, Alt or the system key, or Escape. Moving the focus, typing into a
+ * field and the modifier keys alone are not.
+ * @param {{ key: string, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean }} event
+ */
+export function isShortcut(event) {
+  if (["Control", "Alt", "Meta", "Shift", "Tab", "CapsLock"].includes(event.key)) return false;
+  if (event.key === "Escape") return true;
+  return Boolean(event.ctrlKey || event.altKey || event.metaKey);
+}
+
+/**
+ * A fit's slow warning in words (spec 028): how long, and from what, never "Warning: slow".
+ * @param {Record<string, unknown> | null | undefined} warning @returns {string}
+ */
+export function slowText(warning) {
+  if (!warning) return "";
+  if (warning.kind !== "slow") return String(warning.message ?? warning.kind ?? "");
+  const seconds = typeof warning.seconds === "number" ? Math.max(1, Math.round(warning.seconds)) : null;
+  if (seconds === null) return "This may be slow: how long it takes on this machine is not known yet.";
+  if (warning.basis === "measured") return `This may take about ${seconds} seconds on this machine, from the last fit.`;
+  return `This may take about ${seconds} seconds, from the model's published timings.`;
+}
+
 /** The Stop button's words: "Stop all" while more than one run goes or is starting. @param {RunState} state */
 export function stopLabel(state) {
   return live(state) + state.pending + state.expected.length > 1 ? "Stop all" : "Stop";
 }
 
 /**
- * What a device's slot is called, in words: a card by its number, counted from 1.
- * @param {Queued} queued
+ * What a device's slot is called, in words: "the card" on a machine with one graphics card, else a
+ * card by its number, counted from 1 (spec 028).
+ * @param {Queued} queued @param {number} [cards] how many cards the machine has, when known
  */
-export function slotText(queued) {
-  if (queued.device === "cuda") return queued.card !== undefined ? `card ${queued.card + 1}` : "the card";
+export function slotText(queued, cards) {
+  if (queued.device === "cuda") return queued.card !== undefined && cards !== 1 ? `card ${queued.card + 1}` : "the card";
   if (queued.device === "cpu") return "the processor";
   if (queued.device === "engine") return "the engine";
   return String(queued.device);
