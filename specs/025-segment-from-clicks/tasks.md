@@ -18,5 +18,6 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
 - [x] 4. **`run_on_cpu.py`** feeds a `Clicks` source by port types; the 512 px sidecar; the
   hard-coding test still passes. AC7 (tool).
 - [x] 5. **CI `models (cpu)`** and `collected.txt`. AC5 (real weights), AC6.
-- [ ] 6. **Docs and the end.** nodes.md, the handoff; the full checks; `/code-review`. AC8 waits
-  on a local session after a free-space check on the target drive.
+- [x] 6. **Docs and the end.** nodes.md, the handoff; the full checks; `/code-review`. AC8 waits
+  on a local session after a free-space check on the target drive. (The handoff is left to the
+  owner, as this run was told; AC8 is pending hardware.)

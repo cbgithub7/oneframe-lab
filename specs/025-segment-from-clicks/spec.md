@@ -121,7 +121,9 @@ model's input size and resizes masks back: the memory model's pixel term catches
   pixel fixtures; `test_two_boxes_and_a_stray_click_give_three_objects_in_order`;
   `test_when_empty_names_a_single_input_with_lists_and_every_output_is_a_collection`;
   `test_a_download_is_checked_against_the_drive_as_a_whole_before_any_file_starts`;
-  `test_a_download_that_will_not_fit_says_what_it_needs_what_is_free_and_where`; a
+  `test_a_download_that_will_not_fit_says_what_it_needs_what_is_free_and_where`;
+  `test_the_space_check_counts_only_what_a_download_would_write`;
+  `test_with_no_reader_given_the_drive_itself_is_read_before_the_first_byte`; a
   `Clicks`-bearing fixture next to `photo-512.jpg`; and the collected list from
   `node scripts/test-guard.js --write`.
 - Removed: none
