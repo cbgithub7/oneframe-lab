@@ -1,0 +1,69 @@
+{
+  "_sources": [
+    "Builds, driver floors and compute capabilities: as runtimes/torch's, whose torch (2.14.0) this runtime pins; see its _sources.",
+    "Wheels: every package in uv.lock has a cp314 or pure-Python wheel for win_amd64 and manylinux x86_64, so an install compiles nothing (checked 2026-12-08).",
+    "disk_mb is left out until spec 025's bench:runtime report measures a real install.",
+    "The upstream: facebookresearch/sam2 at 2b90b9f, the head of its main branch on 2026-12-08, the first with the SAM 2.1 configs it reads (sam2/configs/sam2.1). Its LICENSE is Apache-2.0; LICENSE_cctorch (BSD-3-Clause) covers the optional kernel below. Its README puts the demo's fonts under the SIL OFL 1.1: the demo is in the archive but nothing here runs or ships it.",
+    "SAM 2's compiled kernel, sam2._C (connected components): its setup.py builds it but lets the build fail, and at this commit sam2/utils/misc.py imports it only inside get_connected_components, which the image predictor calls only to fill holes and remove specks (max_hole_area and max_sprinkle_area, both 0 by default and here). Never built, so optional; nothing stands in for it.",
+    "iopath: SAM 2's Hiera backbone (sam2/modeling/backbones/hieradet.py) imports it at the top and uses it only to read a pretrained trunk when a config names one (weights_path), which no SAM 2.1 config at the pin does; it is on PyPI as a source distribution only (0.1.10), so a stand-in here imports and raises on any use.",
+    "antlr4-python3-runtime 4.9.3 (BSD-3-Clause), which hydra-core 1.3.8 requires (==4.9.*), is on PyPI as a source distribution only: pyproject.toml leaves it out of the lock, and its archive from PyPI is a pinned source here, its src/ made importable, so the install builds nothing. Its sha256 is PyPI's.",
+    "The sam2 source's sha256 is of GitHub's archive as downloaded on the owner's PC (2026-12-08)."
+  ],
+  "id": "sam2",
+  "title": "SAM 2",
+  "summary": "Meta's SAM 2 (Segment Anything 2), from its GitHub code: the image predictor, which turns clicks and boxes on a photo into object masks.",
+  "python": "3.14",
+  "builds": [
+    {
+      "name": "cu130",
+      "vendor": "nvidia",
+      "min_capability": "7.5",
+      "max_capability": "12",
+      "min_driver": "580"
+    },
+    {
+      "name": "cu126",
+      "vendor": "nvidia",
+      "min_capability": "5.0",
+      "max_capability": "9",
+      "min_driver": "525"
+    },
+    {
+      "name": "cpu",
+      "vendor": "none"
+    }
+  ],
+  "extensions": [
+    {
+      "package": "iopath",
+      "class": "stand-in",
+      "for": "reading a pretrained trunk when training",
+      "stand_in": "stand-ins/iopath"
+    },
+    {
+      "package": "sam2._C",
+      "class": "optional",
+      "for": "filling holes and removing specks in a mask",
+      "why": "the image predictor never asks for either (max_hole_area and max_sprinkle_area are 0), so the masks are the same without it"
+    }
+  ],
+  "sources": [
+    {
+      "name": "sam2",
+      "url": "https://codeload.github.com/facebookresearch/sam2/tar.gz/2b90b9f5ceec907a1c18123530e92e794ad901a4",
+      "sha256": "1f2fbfad3ffa38110368abac76c6ef9df9c282a66d5c2807bc94abf4d2fb30f8",
+      "paths": [
+        "."
+      ]
+    },
+    {
+      "name": "antlr4",
+      "url": "https://files.pythonhosted.org/packages/3e/38/7859ff46355f76f8d19459005ca000b6e7012f2f1ca597746cbcd1fbfe5e/antlr4-python3-runtime-4.9.3.tar.gz",
+      "sha256": "f224469b4168294902bb1efa80a8bf7855f24c99aef99cbefc1bcd3cce77881b",
+      "paths": [
+        "src"
+      ]
+    }
+  ],
+  "probe": "probe.py:run"
+}

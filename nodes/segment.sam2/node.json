@@ -1,0 +1,150 @@
+{
+  "_sources": [
+    "Ports, params, the clicks' rule and the code: spec 025 (specs/025-segment-from-clicks/spec.md).",
+    "The checkpoints: one Hugging Face repository per size (facebook/sam2.1-hiera-*), pinned with npm run models:pin on 2026-12-08; the config each size is built from is the one upstream's build_sam.py names for it, in the runtime's pinned source.",
+    "No run.load: run checks the clicks against the photo before it loads anything, so a click off the photo is refused before the weights load (spec 025, requirement 3). when_empty: no clicks gives no masks, and nothing is fitted, loaded or run.",
+    "The memory model: not measured yet. Spec 025's AC8, a local session's bench:fit on a real card for every size on the 768, 1536 px and full photos, fits it; until then every figure is null and the node runs at its values.",
+    "Licences: the code's from the LICENSE of facebookresearch/sam2 at 2b90b9f, the runtime's pin (Apache-2.0; the optional cc_torch kernel, not built, BSD-3-Clause). The weights' from each checkpoint's model card on Hugging Face at its pinned revision (license: apache-2.0), read on 2026-12-08."
+  ],
+  "id": "segment.sam2",
+  "version": "1",
+  "title": "SAM 2.1 (segment from clicks)",
+  "category": "segment",
+  "summary": "Meta's SAM 2.1: one mask per object you mark on the photo. Each box is an object and the clicks inside it refine it; the clicks outside every box make one more object.",
+  "inputs": {
+    "image": {
+      "type": "Image",
+      "doc": "The photo the clicks were placed on."
+    },
+    "clicks": {
+      "type": "Clicks",
+      "doc": "Boxes and clicks on that photo: a positive click adds to an object, a negative one cuts it out."
+    }
+  },
+  "outputs": {
+    "masks": {
+      "type": "Mask[kind=binary, marks=object]*",
+      "trust": "predicted",
+      "doc": "One mask per object, at the photo's size: each box's, in the order drawn, then the one for the clicks outside every box. The model's confidence in each is in its meta (score)."
+    }
+  },
+  "params": {
+    "size": {
+      "type": "choice",
+      "choices": [
+        "tiny",
+        "small",
+        "base_plus",
+        "large"
+      ],
+      "default": "small",
+      "label": "Model size",
+      "doc": "Larger models find an object's edges better, and take more memory and time; each size is its own download."
+    }
+  },
+  "when_empty": {
+    "input": "clicks",
+    "hint": "No clicks yet, so nothing was segmented. Click the object on the photo."
+  },
+  "run": {
+    "where": "runtime",
+    "runtime": "sam2",
+    "entry": "node.py:run"
+  },
+  "devices": [
+    "cuda",
+    "cpu"
+  ],
+  "files_by": "size",
+  "files": [
+    {
+      "name": "tiny",
+      "hf": "facebook/sam2.1-hiera-tiny",
+      "revision": "de431c4043854a71d8101e17995dfe596bf101a5",
+      "path": "sam2.1_hiera_tiny.pt",
+      "checkpoints": [
+        "tiny"
+      ],
+      "gated": false,
+      "size": 156008466,
+      "sha256": "7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69",
+      "format": "pickle"
+    },
+    {
+      "name": "small",
+      "hf": "facebook/sam2.1-hiera-small",
+      "revision": "ee5bba1d82bb8749febdf90f45e84b687142ba03",
+      "path": "sam2.1_hiera_small.pt",
+      "checkpoints": [
+        "small"
+      ],
+      "gated": false,
+      "size": 184416285,
+      "sha256": "6d1aa6f30de5c92224f8172114de081d104bbd23dd9dc5c58996f0cad5dc4d38",
+      "format": "pickle"
+    },
+    {
+      "name": "base_plus",
+      "hf": "facebook/sam2.1-hiera-base-plus",
+      "revision": "b7320756a13354e7530a63935656d35b2f91a290",
+      "path": "sam2.1_hiera_base_plus.pt",
+      "checkpoints": [
+        "base_plus"
+      ],
+      "gated": false,
+      "size": 323606802,
+      "sha256": "a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5",
+      "format": "pickle"
+    },
+    {
+      "name": "large",
+      "hf": "facebook/sam2.1-hiera-large",
+      "revision": "665f8e2ad61cf5f53d65644ff27c8ee525124610",
+      "path": "sam2.1_hiera_large.pt",
+      "checkpoints": [
+        "large"
+      ],
+      "gated": false,
+      "size": 898083611,
+      "sha256": "2647878d5dfa5098f2f8649825738a9345572bae2d4350a2468587ece47dd318",
+      "format": "pickle"
+    }
+  ],
+  "memory": {
+    "weights_by": "size",
+    "precisions": {
+      "fp32": {
+        "cuda_min_capability": null,
+        "cpu": true
+      }
+    },
+    "weights": {
+      "tiny": {
+        "fp32": null
+      },
+      "small": {
+        "fp32": null
+      },
+      "base_plus": {
+        "fp32": null
+      },
+      "large": {
+        "fp32": null
+      },
+      "source": "not measured yet: spec 025's AC8 (bench:fit on a real card) measures each size"
+    },
+    "working": {
+      "mb": null,
+      "terms": [],
+      "source": "not measured yet: spec 025's AC8 (bench:fit on a real card, on the 768, 1536 px and full photos)"
+    }
+  },
+  "licence": {
+    "code": "Apache-2.0 (facebookresearch/sam2, LICENSE)",
+    "weights": "Apache-2.0: the licence on each checkpoint's model card (links.weights) at its pinned revision"
+  },
+  "links": {
+    "repo": "https://github.com/facebookresearch/sam2",
+    "weights": "https://huggingface.co/facebook/sam2.1-hiera-small"
+  }
+}

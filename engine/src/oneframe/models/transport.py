@@ -25,8 +25,9 @@ further, and needing more (http, auth, parallel ranges, a new phase or Policy fi
   starts anywhere else is dropped and the next attempt starts again from nothing. The sha256 is
   kept as the bytes are written, after reading back what a partial already held (`checking`), so the
   whole file is hashed before it is placed and a mismatch keeps nothing.
-- **Space.** Free space is checked before the first byte; a full disk ends the download as
-  `no_space` and keeps the partial.
+- **Space.** Free space is checked before the first byte, whenever the size is known
+  (`files.space_short`: the size needed, the space free and the folder, and what to do next); a
+  full disk ends the download as `no_space` and keeps the partial.
 - **Hosts.** Each attempt records the hosts it asks, in order (the source's, then each redirect's),
   and the `downloading` and `retrying` phases name them, as a failure's JSON does: host names and
   ports only. No event or failure of a download holds a redirect's path or query, a credential
@@ -63,7 +64,7 @@ from typing import Any, BinaryIO
 
 from oneframe import __version__
 from oneframe.errors import Failure, Stopped
-from oneframe.files import sha256_file
+from oneframe.files import sha256_file, space_short
 
 CHUNK = 1 << 20
 SLICE_S = 0.1  # how long one read waits before it looks at Stop again
@@ -443,9 +444,11 @@ class Transfer:
         context: Callable[[], ssl.SSLContext] = system_context,
         proxy: Callable[[str], str | None] = system_proxy,
         free_bytes: Callable[[], int] | None = None,
+        space_at: Path | None = None,
     ):
         self.source = source
         self.partial = partial
+        self.space_at = space_at or partial.parent  # the folder a refusal for space names
         self.size = size
         self.sha256 = sha256
         self.stop = stop
@@ -561,18 +564,14 @@ class Transfer:
         self._digest = hashlib.sha256()
 
     def _check_space(self) -> None:
-        if self._free is None or self.total is None:
+        """Whenever the size is known, what is left must fit on the drive (files.space_short); the
+        free space is read there unless the caller gives its own reader."""
+        if self.total is None:
             return
-        need = self.total - self.have
-        free = self._free()
-        if free < need:
-            raise DownloadFailed(
-                f"The drive has {free} bytes free and {self._where()} needs {need} more; "
-                f"{self.have} bytes were kept.",
-                "no_space",
-                self.have,
-                "Free some space on the drive, then download again.",
-            )
+        free = self._free() if self._free is not None else None
+        short = space_short(self.space_at, self.total - self.have, free)
+        if short is not None:
+            raise DownloadFailed(short.message, "no_space", self.have, short.next)
 
     # one attempt: from the source, through its redirects, to the bytes
 

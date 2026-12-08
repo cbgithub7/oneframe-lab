@@ -1,0 +1,3 @@
+# Runs in the sam2 runtime's Python (runtimes/sam2/runtime.json), not the engine's.
+extend = "../../ruff.toml"
+target-version = "py314"

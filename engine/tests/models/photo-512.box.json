@@ -1,0 +1,28 @@
+{
+  "_comment": "What run_on_cpu.py feeds a node that takes clicks, on photo-512.jpg (512×230), and what each mask it gives must be, in order (spec 025, AC5 and AC6): a box's mask covers enough of its box and little outside it; a click's mask holds the click. The subject is the silver aeroplane in the middle; the dark one at the top right and the one at the top left are others.",
+  "cases": [
+    {
+      "name": "a box on the photo's subject gives one mask",
+      "clicks": {
+        "width": 512,
+        "height": 230,
+        "points": [],
+        "boxes": [{ "x0": 62, "y0": 22, "x1": 508, "y1": 224 }]
+      },
+      "masks": [{ "box": [62, 22, 508, 224] }]
+    },
+    {
+      "name": "two boxes and a stray click give three masks in order",
+      "clicks": {
+        "width": 512,
+        "height": 230,
+        "points": [{ "x": 120, "y": 12, "positive": true }],
+        "boxes": [
+          { "x0": 330, "y0": 0, "x1": 418, "y1": 42 },
+          { "x0": 62, "y0": 22, "x1": 508, "y1": 224 }
+        ]
+      },
+      "masks": [{ "box": [330, 0, 418, 42] }, { "box": [62, 22, 508, 224] }, { "point": [120, 12] }]
+    }
+  ]
+}

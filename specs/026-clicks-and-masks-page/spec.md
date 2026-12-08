@@ -1,9 +1,7 @@
 # 026: Clicks on the photo, masks on the photo
 
-Status: draft
-Owner approval: 2026-12-05, with 025 to 027 as one decision (first draft); this revision
-folds the UX Reviewer's wording and the QA Lead's 11:52 ET budget confirmation, and awaits
-re-approval
+Status: approved
+Owner approval: 2026-12-05, with 025 to 027 as one decision (first draft); re-approved by Cody 2026-12-08 as revised (folds the UX Reviewer's 2026-12-05 wording and criteria)
 
 The second of two specs for handoff step 4's first half; it needs
 [025](../025-segment-from-clicks/spec.md) for a node that takes clicks and makes masks, and

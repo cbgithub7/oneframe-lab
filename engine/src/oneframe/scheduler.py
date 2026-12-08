@@ -36,6 +36,10 @@ Several runs go at once, each attempt holding its device's slot (slots.py), take
 and before the fit; a step another run is making at the same key waits for it, saying node.queued
 with no device, and is answered from the cache.
 
+A step whose manifest names a `when_empty` input that holds nothing (Clicks with no points and no
+boxes) has nothing to do: it says node.done at once, every output an empty collection, with no
+fit, no runtime or files check and no process, and its record keeps the manifest's hint (spec 025).
+
 A cached result needs nothing more. Otherwise, before node.start and in this order: the slot, the
 fit, the runtime check, then the files check (spec 003): every file the node reads at its fitted
 values must be present in the model store, or it fails with kind `files` and no process starts.
@@ -55,6 +59,7 @@ another (a photo), by their keys, so two values from different photos can be tol
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import threading
 import uuid
@@ -429,6 +434,8 @@ class Scheduler:
         step = state.step
         manifest = step.manifest
         state.inputs = self._gather(step, done, item)
+        if _nothing_to_do(manifest, state.inputs):
+            return self._said_empty(run, step)
         key = self._key(run, manifest, step.params, state.inputs)
         state.place = Place(run.id, step.id, dict(run.tag))
         # The same work asked for twice is done once (spec 023): a step another run is making is
@@ -448,6 +455,28 @@ class Scheduler:
             return self._made(run, state)
         finally:
             self._making.done(key, state.place)
+
+    def _said_empty(self, run: _RunState, step: Step) -> tuple[dict[str, Held], dict[str, Any]]:
+        """A step whose `when_empty` input holds nothing (spec 025): done at once with every output
+        an empty collection, as a step run for each over no items is, and nothing fitted, loaded or
+        run, so it needs no runtime and no files. Its record keeps the manifest's hint."""
+        manifest = step.manifest
+        outputs: dict[str, Held] = {port: [] for port in manifest.outputs}
+        run.event(
+            "node.done",
+            {
+                "step": step.id,
+                "node": manifest.id,
+                "seconds": 0.0,
+                "peak_vram_mb": None,
+                "peak_reserved_mb": None,
+                "peak_ram_mb": None,
+                "outputs": as_json(manifest, outputs),
+            },
+        )
+        assert manifest.when_empty is not None
+        rule = manifest.when_empty
+        return outputs, {"cached": False, "node": manifest.id, "empty": rule.input, "hint": rule.hint}
 
     def _said_cached(
         self, run: _RunState, step: Step, key: str, cached: dict[str, Held]
@@ -881,6 +910,20 @@ def as_json(manifest: Manifest, outputs: dict[str, Held]) -> dict[str, Any]:
         else:
             out[port] = held.to_json()
     return out
+
+
+def _nothing_to_do(manifest: Manifest, inputs: dict[str, Held]) -> bool:
+    """Whether the input the manifest's `when_empty` names holds nothing (spec 025). A value that
+    cannot be read is not empty: the node reads it, and says what is wrong."""
+    rule = manifest.when_empty
+    held = inputs.get(rule.input) if rule is not None else None
+    if rule is None or not isinstance(held, Value):
+        return False
+    try:
+        value = json.loads(Path(held.path).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return False
+    return ports.is_empty(manifest.inputs[rule.input].type, value)
 
 
 def _meta(step: Step, inputs: dict[str, Held]) -> Inputs:
