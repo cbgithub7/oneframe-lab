@@ -58,6 +58,16 @@ class Run:
 
 
 @dataclass(frozen=True)
+class WhenEmpty:
+    """A node that has nothing to do when one input holds nothing (spec 025): the step then gives
+    every output as an empty collection, and says `hint`, without a fit, a load or a run. `input`
+    is a JSON type whose shape has lists (`ports.is_empty`): Clicks with no points and no boxes."""
+
+    input: str
+    hint: str
+
+
+@dataclass(frozen=True)
 class Manifest:
     id: str
     version: str
@@ -76,6 +86,7 @@ class Manifest:
     # the files it reads (spec 003), and the choice param that picks a checkpoint's files
     files: tuple[FileSpec, ...] = ()
     files_by: str | None = None
+    when_empty: WhenEmpty | None = None  # the input that, holding nothing, leaves nothing to do
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
     # The sha256 of the bytes this manifest was parsed from: the cache key's node.json part, so a
     # result is kept under the manifest a run used, not one edited on disk since (spec 003).
@@ -350,6 +361,42 @@ def _devices(data: dict[str, Any], problems: list[str]) -> tuple[str, ...] | Non
     return tuple(rows) or (CPU,)
 
 
+def _when_empty(
+    data: dict[str, Any],
+    inputs: dict[str, ports.PortSpec],
+    outputs: dict[str, ports.PortSpec],
+    problems: list[str],
+) -> WhenEmpty | None:
+    """`when_empty`: the input that, holding nothing, leaves the node nothing to do, and the hint
+    the step says then. The input is a single one, not optional, of a JSON type whose shape has
+    lists; every output is a collection, since an empty one is what the step gives."""
+    row = data.get("when_empty")
+    if row is None:
+        return None
+    if not isinstance(row, dict):
+        problems.append('when_empty should be an object: {"input": ..., "hint": ...}')
+        return None
+    port, hint = row.get("input"), row.get("hint")
+    found = len(problems)
+    if not isinstance(hint, str) or not hint.strip():
+        problems.append("when_empty.hint should be the sentence the person reads when there is nothing to do")
+    spec = inputs.get(port) if isinstance(port, str) else None
+    if spec is None:
+        problems.append(f"when_empty.input {port!r} is not one of the node's inputs")
+    elif spec.optional or spec.many:
+        problems.append(f"when_empty.input {port} should be a single input that is not optional")
+    elif not ports.lists_of(spec.type):
+        problems.append(f"when_empty.input {port} is a {spec.type}, whose shape has no lists to be empty")
+    problems.extend(
+        f"when_empty gives every output as an empty collection, and outputs.{name} is not one"
+        for name, out in outputs.items()
+        if not out.many
+    )
+    if len(problems) > found:
+        return None
+    return WhenEmpty(str(port), str(hint))
+
+
 def _object(data: dict[str, Any], key: str, problems: list[str]) -> dict[str, Any]:
     """`licence` or `links`: an object, shown as it is written."""
     rows = data.get(key)
@@ -403,6 +450,7 @@ def parse(
     params = _params(data, inputs, problems, words)
     run = _run(data, folder, problems)
     devices = _devices(data, problems)
+    when_empty = _when_empty(data, inputs, outputs, problems)
     licence = _object(data, "licence", problems)
     links = _object(data, "links", problems)
     model: MemoryModel | None = None
@@ -431,6 +479,7 @@ def parse(
         links=links,
         files=files,
         files_by=files_by,
+        when_empty=when_empty,
         raw=data,
         digest=hashlib.sha256(
             read if read is not None else json.dumps(data, sort_keys=True, default=str).encode("utf-8")
