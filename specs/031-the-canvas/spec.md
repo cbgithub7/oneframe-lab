@@ -1,7 +1,7 @@
 # 031: The canvas
 
-Status: draft
-Owner approval: awaiting (drafting approved by Cody 2026-12-08)
+Status: approved
+Owner approval: 2026-12-08 (Cody: open questions 2 and 3 as recommended; zoom 1 % to 1000 %)
 
 The first spec of handoff step 7, the editor, grown from [017](../017-first-page/spec.md)'s
 page. 017 drew each node as a card in a column and said "the canvas is step 7's, and the cards
@@ -37,7 +37,7 @@ such as `mismatch`.
    near the card it was wired to. Every other `page` field is kept. The engine keeps `page` and
    never reads it, so a place reaches no plan, cache key or run (checked, in Design).
 4. **Pan and zoom.** The canvas scrolls (bars, wheel, dragging empty space). One scale on the
-   canvas layer zooms it from 25 % to 200 % by Ctrl+wheel, buttons and the keys `=`, `+`, `-`,
+   canvas layer zooms it from 1 % to 1000 % by Ctrl+wheel, buttons and the keys `=`, `+`, `-`,
    `0` and the numpad's, with a readout, `100%` and `Show everything`; pointer places are
    divided by the zoom. Zoom and scroll belong to the view, never saved.
 5. **The canvas grows with the layout.** Its area is the cards' bounding box plus at least one
@@ -91,12 +91,12 @@ such as `mismatch`.
   one undo step, on release, none during it.
 - [ ] AC4: `test_the_canvas_maths_holds_at_every_zoom_and_scale` (`tests/app/canvas.test.js`) and
   "cards drag, pan and zoom, and a place is kept" (`tests/e2e/canvas.test.js`, CI): from the
-  pointer's place, scroll, zoom (25 %, 100 %, 200 %) and pixel ratio (1, 1.25, 1.5, 2) to
+  pointer's place, scroll, zoom (1 %, 100 %, 1000 %) and pixel ratio (1, 1.25, 1.5, 2) to
   canvas units and back gives the same unit; the area is the bounding box plus one card's room
   on every side, also after a card moves past the edge, and `Show everything` holds every card;
   a card dragged with the pointer ends where dropped, also with a run going, Stop still works,
-  and the place is the same after a restart; one zoom step past each end shows `25%` and
-  `200%`; `=` and the numpad `+` zoom in.
+  and the place is the same after a restart; one zoom step past each end shows `1%` and
+  `1000%`; a step that would cross 100 % lands on `100%`; `=` and the numpad `+` zoom in.
 - [ ] AC5: "a wire is made, or refused with what to do" (`tests/e2e/canvas.test.js`, CI, a node
   test of the drop handler, and `engine/tests/test_graph.py`): a drag to an input that fits
   makes the edge, in the saved graph. Four drags, each from an output and from an input, are
@@ -189,6 +189,9 @@ engine:check`; the e2e parts of AC3 to AC7 in `npm run e2e` (CI on Windows and U
 - A refused drop never replaces a fed input, as `graph.fits` says (`taken`). The UX Reviewer
   agrees with all three open questions, and with undo, `Show everything` and the title bar.
 - One key table and one handler for every page shortcut (Tech Lead, 2026-12-08).
+- Zoom 1 % to 1000 %, as ComfyUI (Cody, 2026-12-08). Each step multiplies or divides the scale
+  by 1.25, and a step that would cross 100 % stops at 100 %, so one can always get back to it.
+- Shipped graphs stay auto-placed; a drop on a fed input is refused (Cody, 2026-12-08).
 
 ## Out of scope
 
@@ -201,12 +204,4 @@ engine:check`; the e2e parts of AC3 to AC7 in `npm run e2e` (CI on Windows and U
 
 ## Open questions
 
-1. **Zoom range.** Recommended 25 % to 200 %: 25 % shows the shape of a graph of twenty cards
-   (text is not read there) and 200 % helps a low-vision person. The alternative, 50 % to
-   200 %, keeps text readable but cannot show a big graph at once.
-2. **Do the shipped graphs carry places?** A saved graph keeps its places. Recommended: no;
-   `first-light` and `objects-from-clicks` stay auto-placed, and a place appears only once a
-   person moves a card. The alternative is a hand-set place for each starter.
-3. **Dropping a wire on an input that is already fed.** Recommended: refuse, with the AC5
-   words, as `graph.fits` does, so no drag loses a wire unseen. The alternative is that the drop
-   replaces the old wire, which is quicker and common.
+None. Cody settled all three on 2026-12-08 (see Decisions taken).

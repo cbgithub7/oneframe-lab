@@ -79,8 +79,7 @@ The order the owner decided on 2026-12-05, in work order: the
 [029](../specs/029-test-hardening/spec.md); then [032](../specs/032-run-ownership-tests/spec.md),
 run-ownership tests, beside 029 (approved 2026-12-08 (spec committed in
 [PR #92](https://github.com/cbgithub7/oneframe-lab/pull/92)); not started); then step 7, the node
-editor, as spec 031 "The canvas", drafting (a draft PR
-([PR #94](https://github.com/cbgithub7/oneframe-lab/pull/94)) awaiting Cody's approval); then
+editor, as spec 031 "The canvas", approved 2026-12-08 ([PR #94](https://github.com/cbgithub7/oneframe-lab/pull/94)); then
 step 5. Spec 030, packaging, comes later, near a public release.
 
 The [review of 2026-11-04](reviews/2026-11-04.md) changed the order with the owner (every decision
@@ -108,7 +107,7 @@ to set (below).
 | 3b | The model store's view per runtime, in the Hugging Face layout, which TripoSR is the first to need | [027](../specs/027-store-view/spec.md) (003's view part) | not started |
 | 4 | SAM 2.1, and an object generator that needs a compiled extension (TripoSR or Hunyuan3D-2mini) | [025](../specs/025-segment-from-clicks/spec.md), [026](../specs/026-clicks-and-masks-page/spec.md) (segmentation); the object generator later | in progress ([PR #95](https://github.com/cbgithub7/oneframe-lab/pull/95)) |
 | | Run-ownership tests, beside [029](../specs/029-test-hardening/spec.md) | [032](../specs/032-run-ownership-tests/spec.md) | approved 2026-12-08 (spec committed in [PR #92](https://github.com/cbgithub7/oneframe-lab/pull/92)); not started |
-| 7 | The editor, grown from step 3's page: a canvas, variants side by side, the three.js and Spark viewer; wiring aids as the owner decides (roadmap) | 031, "The canvas" | drafting (a draft PR ([PR #94](https://github.com/cbgithub7/oneframe-lab/pull/94)) awaiting Cody's approval) |
+| 7 | The editor, grown from step 3's page: a canvas, variants side by side, the three.js and Spark viewer; wiring aids as the owner decides (roadmap) | 031, "The canvas" | approved 2026-12-08 ([PR #94](https://github.com/cbgithub7/oneframe-lab/pull/94)) |
 | 5 | Keep models loaded: a long-lived worker per runtime, sized by the load times steps 3 and 4 measure | 004 | not started |
 | 8 | The rest of 003 (import, a movable store, a queue, the page's part), and packaging (installer, two-tier uninstaller, signing, updates) | new; packaging is spec 030, near a public release | not started |
 
