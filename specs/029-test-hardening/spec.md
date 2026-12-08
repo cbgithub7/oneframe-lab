@@ -2,7 +2,8 @@
 
 Status: approved
 Owner approval: 2026-12-05, to run after 026 and 027; this revision folds the QA Lead's
-2026-12-05 review into the approved criteria
+2026-12-05 review into the approved criteria; three test gaps from the QA Lead's review of
+the #79 fix-up (2026-12-07) are folded into AC4, AC7 and AC8
 
 A test-only pass from the QA Lead's gaps, including follow-ups from the review of PR #79
 that are not part of that PR's fix-up. It adds no product behaviour except the coverage
@@ -37,6 +38,10 @@ around failed, stopped and overlapping runs. Those gaps let regressions land unn
 4. **Thin e2e and renderer coverage** is thickened for untested page paths: opening another
    graph while runs are going (cards clear, runs still going are still followed, Stop still
    stops them) and pressing the main Run button (not only Run to here) while a run is going.
+   Also the bar's notices (`tell` in `app/renderer/main.js`): "Saved as …" stays through
+   other runs' updates until the person acts or a run ends, and then the run's end replaces
+   it (028 requirement 8); the broken-graph warning and the notStarted refusal stay until
+   the person acts, even when a run ends. Keyboard-shortcut acting is 028's AC8.
    Waits use named deadlines (spec 014). Playwright retries stays 0; no pytest rerun plugin.
    (Stop-all wording is the #79 fix-up.)
 5. **The checks job on Ubuntu and Windows prints an engine statement-coverage table in the
@@ -57,7 +62,9 @@ around failed, stopped and overlapping runs. Those gaps let regressions land unn
    shutdown while several runs are going; a slot moved mid-fit; for-each items with a second
    run slipping between them. These four edge cases are not already tested on the 023 branch;
    they stay in this spec. Queued wording beyond 023's AC8 line is covered here only
-   where 028 and the #79 fix-up do not already test it.
+   where 028 and the #79 fix-up do not already test it. A shutdown test goes through the
+   real start path, checking a run is recorded and its thread started inside the lock,
+   rather than inserting a never-started thread into `engine._runs`.
 
 ## Acceptance criteria
 
@@ -82,6 +89,10 @@ around failed, stopped and overlapping runs. Those gaps let regressions land unn
   button (not only Run to here) while a run is going, are covered and fail if that behaviour
   regresses. Waits use named deadlines (spec 014). Playwright retries stays 0; no pytest
   rerun plugin. (Stop-all wording remains the #79 fix-up.)
+  `test_bar_notices_stay_until_the_person_acts_or_a_run_ends` (`tests/app/page.test.js`):
+  "Saved as …" stays through other runs' updates until the person acts or a run ends, and
+  then the run's end replaces it (agreeing with 028 requirement 8); the broken-graph warning
+  and the notStarted refusal (`main.js`) stay until the person acts, even when a run ends.
 - [ ] AC5: The checks job on Ubuntu and Windows prints an engine statement-coverage table in
   the job log (and may upload the report as a CI artifact). No paid coverage service. Pin
   pytest-cov (MIT; it pulls coverage.py, Apache-2.0) in the engine dev group. The job fails
@@ -99,10 +110,18 @@ around failed, stopped and overlapping runs. Those gaps let regressions land unn
 - [ ] AC7: `test_runs_at_once_edge_cases` (`test_scheduler.py` / `test_server_and_nodes.py`):
   a second run after the first fails, shutdown while several runs are going, a slot moved
   mid-fit, and a second run slipping between for-each items, each behave as 023 requires.
+  `test_shutdown_meets_a_run_started_inside_the_lock` (same files) starts runs through the
+  real start path, where the run is recorded and its thread started inside the lock, and
+  shuts the engine down meanwhile; it does not insert a never-started thread into
+  `engine._runs`.
 - [ ] AC8: `test_remove_tree_removes_a_read_only_file` (`test_files.py`): `remove_tree`
   deletes a tree that contains a read-only file. In-process tests fake FileLock's msvcrt
   acquire/release so those branches run on Ubuntu as well as Windows. Line-ending and
   lock-busy paths already covered in `test_files.py` are not repeated.
+  `test_a_held_reading_list_is_written_empty_on_windows` (`test_model_runs.py`, Windows
+  only, skipped elsewhere): a second real handle holds `reading.json` open (not a faked
+  PermissionError); when the last run ends, the file is written empty and the run is not
+  left marked in use.
 
 ## Design
 
@@ -118,7 +137,10 @@ tests (the suite is opt-in and skipped in CI; no retries, no sleep as the only w
 ## Tests
 
 - Added: the tests the criteria name, including `test_usage.py` and
-  `test_remove_tree_removes_a_read_only_file`. `collected.txt` rewritten.
+  `test_remove_tree_removes_a_read_only_file`,
+  `test_a_held_reading_list_is_written_empty_on_windows`,
+  `test_shutdown_meets_a_run_started_inside_the_lock` and
+  `test_bar_notices_stay_until_the_person_acts_or_a_run_ends`. `collected.txt` rewritten.
 - Removed: none
 - Renamed: none
 
@@ -143,13 +165,15 @@ RTX 5080 session already scheduled.
 - There is no JS coverage floor in this spec: unit tests never import `app/renderer/main.js`,
   `viewer.js`, `colour.js`, or `viewers/*`. A JS floor is a later item, once that graph is
   defined.
-- The #79 fix-up's tests and 028's install-over wording tests are not repeated here.
+- The #79 fix-up's tests and 028's install-over wording tests are not repeated here, except
+  the three gaps from the QA Lead's review of the fix-up (AC4, AC7, AC8).
 - AC7's four engine edge cases are kept: they are not already tested on the 023 branch.
 
 ## Out of scope
 
 - The #79 fix-up (late-start cards, the four races, 9th-run refusal, Stop-all copy, the
-  card-0 naming fix and its test) and its regression tests.
+  card-0 naming fix and its test) and its regression tests, except the three gaps named in
+  AC4, AC7 and AC8.
 - Install-over / remove wording (028).
 - Hardware reports for 023 (Depth Pro + MoGe-3 side by side) and 024's refit: parked for
   the RTX 5080 session.
