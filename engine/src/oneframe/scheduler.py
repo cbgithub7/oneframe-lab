@@ -437,6 +437,8 @@ class Scheduler:
             cached = self.cache.get(key)
             if cached is not None:
                 return self._said_cached(run, step, key, cached)
+            if run.stop.is_set():  # a stopped step says it waits for nothing
+                raise Stopped()
             run.event("node.queued", {"step": step.id, "node": manifest.id, "behind": ahead.place.to_json()})
             ahead.wait(run.stop)
         try:

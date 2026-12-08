@@ -1665,3 +1665,70 @@ def test_a_stop_of_both_runs_never_starts_the_waiting_step(
     assert [_ended(events, run)[0]["event"] for run in ("a", "b")] == ["run.stopped", "run.stopped"]
     assert not _said(events, "b", "node.start")
     assert gates.calls("once") == 1
+
+
+class _StopAfterFirstLook(threading.Event):
+    """A stop that lands just after its first look: as `take` lets its lock go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.looks = 0
+
+    def is_set(self) -> bool:
+        self.looks += 1
+        return self.looks > 1 or super().is_set()
+
+
+def test_a_stop_as_the_line_is_joined_neither_takes_nor_queues() -> None:
+    """A stop landing between joining the slot's line and what comes next: a free slot is not
+    taken, a held one is not waited for, node.queued is not said, and the line is left as it was
+    (spec 023's fix-up, round 2)."""
+    slots, said = Slots(), []
+    free, busy = Slot("cpu"), Slot("engine")
+    with pytest.raises(Stopped):
+        slots.take(free, Place("late", "n", {}), _StopAfterFirstLook(), said.append)
+    holder = Place("holder", "n", {})
+    slots.take(busy, holder, threading.Event(), said.append)
+    with pytest.raises(Stopped):
+        slots.take(busy, Place("late", "n", {}), _StopAfterFirstLook(), said.append)
+    assert said == [], "a stopped step says it waits for nothing"
+    other = Place("other", "n", {})
+    assert slots.take(free, other, threading.Event(), said.append) is False, "the free slot was left free"
+    slots.give(free, other)
+    slots.give(busy, holder)
+    assert slots.take(busy, other, threading.Event(), said.append) is False, "nobody was left in the line"
+    slots.give(busy, other)
+
+
+def test_a_stopped_step_does_not_say_it_waits_for_the_same_work(
+    make_node: MakeNode,
+    scheduler_for: Callable[..., Scheduler],
+    events: Events,
+    gates: Gates,
+    stop_after: Callable[[float], threading.Event],
+) -> None:
+    """A step that finds another run making its key, as its run is stopped, ends stopped without
+    saying node.queued (spec 023's fix-up, round 2)."""
+    make_node(hold_manifest("test.once"), HOLD_CODE)
+    scheduler = scheduler_for()
+    graph = _one_node("test.once", gate=gates("once"))
+    stop_b = threading.Event()
+    claim = scheduler._making.claim
+
+    def claimed(key: str, place: Place) -> _Maker | None:
+        found = claim(key, place)
+        if place.run == "b" and found is not None:
+            stop_b.set()  # the Stop lands as it finds the maker
+        return found
+
+    scheduler._making.claim = claimed
+    threads = [_started(scheduler, events, "a", graph, stop_after(60))]
+    wait_until(lambda: _said(events, "a", "stage"), lambda: f"a's step to hold: {events.kinds()}")
+    threads.append(_started(scheduler, events, "b", graph, stop_b))
+    wait_until(lambda: _ended(events, "b"), lambda: f"b to end: {events.kinds()}")
+    gates.open("once")
+    for thread in threads:
+        thread.join(30)
+    assert _ended(events, "b")[0]["event"] == "run.stopped"
+    assert not _said(events, "b", "node.queued"), events.kinds()
+    assert _said(events, "a", "run.done") and gates.calls("once") == 1

@@ -73,9 +73,11 @@ class Slots:
             line = self._lines.setdefault(slot, [])
             ahead = line[-1] if line else None
             line.append(place)
-        if ahead is None:
-            return False
         try:
+            if stop.is_set():  # stopped as the lock was let go: neither said queued nor held
+                raise Stopped()
+            if ahead is None:
+                return False
             queued(ahead)  # said outside the lock: an event is written to the app
             with self._changed:
                 while line[0] is not place:
