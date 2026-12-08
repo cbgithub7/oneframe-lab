@@ -196,13 +196,13 @@ export function stoppedPress(state, press) {
 }
 
 /**
- * Whether the bar tells "The run was not started." (REFUSALS.notStarted) for press `press`, whose
- * graph.run was answered empty (taken off the engine's queue): not when a Stop covered it, since
- * the person stopped it and the bar's stop words say so; else yes (the engine's close took it).
- * @param {RunState} state @param {number} press
+ * What the bar is told when press `press`'s graph.run is answered empty (taken off the engine's
+ * queue): nothing when a Stop covered it, since the person stopped it and the bar's stop words say
+ * so; else "The run was not started." (the engine's close took it), kept until the person acts.
+ * @param {RunState} state @param {number} press @returns {Line | null}
  */
-export function saysNotStarted(state, press) {
-  return !stoppedPress(state, press);
+export function notStartedNotice(state, press) {
+  return stoppedPress(state, press) ? null : { state: "", text: REFUSALS.notStarted };
 }
 
 /** How many runs this page started are going. @param {RunState} state */

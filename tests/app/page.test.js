@@ -12,7 +12,7 @@ import { feeds, isSet, openGraph, resetParam, setParam } from "../../app/rendere
 import { readNpz } from "../../app/renderer/npz.js";
 import {
   KINDS, REFUSALS, failureText, going, held, jobView, offerFor, refused, runView, slotText, started, starting, statusLine,
-  saysNotStarted, stopLabel, stoppedPress, stopping,
+  notStartedNotice, stopLabel, stoppedPress, stopping,
 } from "../../app/renderer/run-view.js";
 import { REPO_ROOT } from "../../app/main/paths.js";
 
@@ -435,22 +435,31 @@ test("a press Stop took off the engine's queue is not told as not started", () =
   const before = state;
   state = stopping(state);
   state = refused(state, before, press); // main.js's notStarted, on the empty answer
-  const notice = saysNotStarted(state, press) ? { state: "", text: REFUSALS.notStarted } : null;
+  const notice = notStartedNotice(state, press);
   assert.equal(notice, null, "no notice is told for a press the person stopped");
   assert.deepEqual(statusLine(state, notice), { state: "", text: "The run was stopped." });
 });
 
 test("a press made after a Stop, answered empty, is told as not started", () => {
-  // Round 3: the Stop covered an earlier press; this one came after it, so the empty answer is the
-  // engine's (its close), not the person's Stop: the page tells "The run was not started."
-  let state = stopping(starting());
-  state = starting(state);
-  const press = state.pressed;
-  const before = state;
-  state = refused(state, before, press);
-  const notice = saysNotStarted(state, press) ? { state: "", text: REFUSALS.notStarted } : null;
-  assert.deepEqual(notice, { state: "", text: "The run was not started." }, "the empty answer is told");
-  assert.deepEqual(statusLine(state, notice), notice, "and the bar shows it");
+  // Round 3: Run, Stop, Run again; both graph.runs are answered empty, in either order. The first
+  // press is the Stop's (no notice); the second came after it, so its empty answer is the engine's
+  // (its close): the page tells "The run was not started.", and the bar keeps it.
+  for (const secondFirst of [false, true]) {
+    let state = stopping(starting());
+    const first = state.pressed;
+    state = starting(state);
+    const second = state.pressed;
+    const before = state;
+    /** @type {Record<number, import("../../app/renderer/run-view.js").Line | null>} */
+    const told = {};
+    for (const press of secondFirst ? [second, first] : [first, second]) {
+      state = refused(state, before, press);
+      told[press] = notStartedNotice(state, press);
+    }
+    assert.equal(told[first], null, "the Stop's press is not told as not started");
+    assert.deepEqual(told[second], { state: "", text: "The run was not started." }, "the later press is");
+    assert.deepEqual([state.pending, going(state)], [0, false], "both presses answered, nothing goes");
+  }
 });
 
 test("a refusal stays in the bar until the person acts", () => {

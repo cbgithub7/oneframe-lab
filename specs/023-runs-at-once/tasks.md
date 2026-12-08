@@ -38,3 +38,7 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
   prune looks at the open list as it deletes, which counts its writers; a stop as a slot's line is
   joined, or as the same work is found, is seen before node.queued; journals named by thread; the
   spec's queued words. Each with a test that fails without it.
+- [x] 10. **The PR's third review, a test gap.** Whether an empty graph.run answer tells "The run
+  was not started." is `notStartedNotice` (run-view.js), held by "a press Stop took off the
+  engine's queue is not told as not started" and "a press made after a Stop, answered empty, is
+  told as not started".
