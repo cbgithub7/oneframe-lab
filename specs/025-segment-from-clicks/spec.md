@@ -1,6 +1,6 @@
 # 025: Segment from clicks: SAM 2.1
 
-Status: approved
+Status: in progress (PR #NNN)
 Owner approval: 2026-12-05, with 025 to 027 as one decision (first draft); re-approved by Cody 2026-12-08 as revised (folds the UX Reviewer's 2026-12-05 wording and criteria)
 
 The first of two specs for handoff step 4's first half (segmentation);
