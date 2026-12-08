@@ -106,6 +106,7 @@ to set (below).
 | 3d | The memory model's larger-of, beside 3c: a formula that is the larger of several parts, and MoGe's working memory fitted again on photos up to 24 MP ([review of 2026-11-07](reviews/2026-11-07.md), decision 4) | [024](../specs/024-larger-of/spec.md) | decided and drafted 2026-11-12, its open question (the form in a manifest) answered as recommended; approved 2026-11-21; in progress ([PR #84](https://github.com/cbgithub7/oneframe-lab/pull/84)): tasks 1 to 3 landed, and task 4, the refit on a real card, is waiting on a local session |
 | 3b | The model store's view per runtime, in the Hugging Face layout, which TripoSR is the first to need | [027](../specs/027-store-view/spec.md) (003's view part) | not started |
 | 4 | SAM 2.1, and an object generator that needs a compiled extension (TripoSR or Hunyuan3D-2mini) | [025](../specs/025-segment-from-clicks/spec.md), [026](../specs/026-clicks-and-masks-page/spec.md) (segmentation); the object generator later | in progress ([PR #95](https://github.com/cbgithub7/oneframe-lab/pull/95)) |
+| | First-run and error polish, alongside 025: the README as a first-run guide, the developer tools' help and exit codes, unavailable actions that say why, "Install everything this graph needs" with sizes and a free-space refusal, the bar when a run ends | [028](../specs/028-first-run-and-error-polish/spec.md) | approved 2026-12-05; in progress (PR #NNN): tasks 1 to 7 landed, AC1 to AC5, AC7 and AC8 pass; AC6 is waiting on a local session |
 | | Run-ownership tests, beside [029](../specs/029-test-hardening/spec.md) | [032](../specs/032-run-ownership-tests/spec.md) | approved 2026-12-08 (spec committed in [PR #92](https://github.com/cbgithub7/oneframe-lab/pull/92)); not started |
 | 7 | The editor, grown from step 3's page: a canvas, variants side by side, the three.js and Spark viewer; wiring aids as the owner decides (roadmap) | 031, "The canvas" | approved 2026-12-08 ([PR #94](https://github.com/cbgithub7/oneframe-lab/pull/94)) |
 | 5 | Keep models loaded: a long-lived worker per runtime, sized by the load times steps 3 and 4 measure | 004 | not started |
@@ -151,6 +152,16 @@ leaves this list in the PR that commits its report.
    most its estimate; the figures fitted on the first two photos are checked on the full photo; the
    same Windows session installs, starts, and records the out-of-range click error path. The report
    is `<date>-local.md` in a reports folder under `specs/025-segment-from-clicks/`.
+4. **028 AC6, the README alone on a clean Windows 10 machine**
+   ([spec](../specs/028-first-run-and-error-polish/spec.md), Verification). Branch:
+   `spec/028-first-run-and-error-polish` (PR #NNN). On a Windows 10 machine (or user account)
+   that has never had the repo, with Node and uv from the README's winget line, in PowerShell,
+   outside Claude desktop's package, after a free-space check: follow the README's quick start
+   only, to a running app and the first graph's results; then record one error path, either
+   `npm run diagnose -- --data <a folder under a file>` or a download with too little room.
+   Passing: the app runs from the README alone, and the error path prints the stated message, with
+   no stack trace, and the documented exit code. The report is `<date>-local.md` in a reports
+   folder under `specs/028-first-run-and-error-polish/`.
 
 The last item, the checks' times, was received on 2026-11-21: the engine's fast tier took
 128.5 s against 276.5 s in full, so a turn's checks take about 3 minutes, not 5 and a half
