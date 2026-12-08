@@ -26,12 +26,8 @@ from oneframe.node import Context, LoadContext
 OTHER_PHOTO = (
     "These clicks were made for a {cw}×{ch} photo, but this photo is {w}×{h}. Place the clicks on this photo."
 )
-CLICK_OFF = (
-    "Click {n} is at ({x}, {y}); the photo is {w}×{h}. Move that click onto the photo, or use a larger photo."
-)
-BOX_OFF = (
-    "Box {n} reaches ({x}, {y}); the photo is {w}×{h}. Move that box onto the photo, or use a larger photo."
-)
+CLICK_OFF = "Click {n} is at ({x}, {y}); the photo is {w}×{h}. Move that click onto the photo."
+BOX_OFF = "Box {n} reaches ({x}, {y}); the photo is {w}×{h}. Move that box onto the photo."
 EMPTY = "The mask for this object is empty. Try another spot, or a negative click to cut something out."
 TINY_TEXT = EMPTY.replace("empty", "only a few pixels")
 TINY = 32  # fewer marked pixels than this is a tiny mask; 32 is not tiny

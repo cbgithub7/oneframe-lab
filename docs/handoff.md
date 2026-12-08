@@ -102,7 +102,7 @@ to set (below).
 | 3c | Graph model 2, before step 4 ([review of 2026-11-04](reviews/2026-11-04.md), section 5), in five specs worked in this order: [the contracts](../specs/019-contracts/spec.md) (categories and param types in `contracts/`, devices named once, the port contract in the cache key, scene facets and `Audio`, a value's sources), [structured params](../specs/020-structured-params/spec.md), [collections and "for each"](../specs/021-collections/spec.md), [a run up to a node](../specs/022-run-to-a-node/spec.md), [several runs at once](../specs/023-runs-at-once/spec.md) | 019 to 023 | agreed 2026-11-04; drafted and reviewed by an agent 2026-11-12; every open question answered as recommended 2026-11-12 (four in 019, three in 020, two in 021, two in 023); approved 2026-11-21, with 024, as one decision; 019 done ([PR #74](https://github.com/cbgithub7/oneframe-lab/pull/74)); 020 done ([PR #75](https://github.com/cbgithub7/oneframe-lab/pull/75)); 021 done ([PR #77](https://github.com/cbgithub7/oneframe-lab/pull/77)); 022 done ([PR #78](https://github.com/cbgithub7/oneframe-lab/pull/78)); 023 done ([PR #79](https://github.com/cbgithub7/oneframe-lab/pull/79)): graph model 2 is done |
 | 3d | The memory model's larger-of, beside 3c: a formula that is the larger of several parts, and MoGe's working memory fitted again on photos up to 24 MP ([review of 2026-11-07](reviews/2026-11-07.md), decision 4) | [024](../specs/024-larger-of/spec.md) | decided and drafted 2026-11-12, its open question (the form in a manifest) answered as recommended; approved 2026-11-21; in progress ([PR #84](https://github.com/cbgithub7/oneframe-lab/pull/84)): tasks 1 to 3 landed, and task 4, the refit on a real card, is waiting on a local session |
 | 3b | The model store's view per runtime, in the Hugging Face layout, which TripoSR is the first to need | [027](../specs/027-store-view/spec.md) (003's view part) | not started |
-| 4 | SAM 2.1, and an object generator that needs a compiled extension (TripoSR or Hunyuan3D-2mini) | [025](../specs/025-segment-from-clicks/spec.md), [026](../specs/026-clicks-and-masks-page/spec.md) (segmentation); the object generator later | not started |
+| 4 | SAM 2.1, and an object generator that needs a compiled extension (TripoSR or Hunyuan3D-2mini) | [025](../specs/025-segment-from-clicks/spec.md), [026](../specs/026-clicks-and-masks-page/spec.md) (segmentation); the object generator later | in progress ([PR #95](https://github.com/cbgithub7/oneframe-lab/pull/95)) |
 | 5 | Keep models loaded: a long-lived worker per runtime, sized by the load times steps 3 and 4 measure | 004 | not started |
 | 7 | The editor, grown from step 3's page: a canvas, variants side by side, the three.js and Spark viewer; wiring aids as the owner decides (roadmap) | new | not started |
 | 8 | The rest of 003 (import, a movable store, a queue, the page's part), and packaging (installer, two-tier uninstaller, signing, updates) | new; packaging is spec 030, near a public release | not started |
@@ -136,6 +136,16 @@ leaves this list in the PR that commits its report.
    is `<date>-local.md` in a reports folder under `specs/024-larger-of/`, with the bench's reports
    beside it, committed with the manifests. That change marks the spec done and takes this item, and the open item on
    MoGe's peak, out of the handoff.
+3. **025 AC8 (GPU bench:fit for every size, memory model, Windows install and error-path report)**
+   ([spec](../specs/025-segment-from-clicks/spec.md), Verification), next to 024's task 4. Branch:
+   `spec/025-segment-from-clicks` ([PR #95](https://github.com/cbgithub7/oneframe-lab/pull/95)).
+   On a real card, outside Claude desktop's package, after a free-space check on the target drive:
+   `npm run bench:runtime -- sam2`, `npm run models:download -- segment.sam2 --all`, then
+   `npm run bench:fit -- --graph <graph> segment.sam2 --set size=<each>` for the 768 px, 1536 px
+   and full photo graphs, for every size. Passing: every run ends `done` and every card peak is at
+   most its estimate; the figures fitted on the first two photos are checked on the full photo; the
+   same Windows session installs, starts, and records the out-of-range click error path. The report
+   is `<date>-local.md` in a reports folder under `specs/025-segment-from-clicks/`.
 
 The last item, the checks' times, was received on 2026-11-21: the engine's fast tier took
 128.5 s against 276.5 s in full, so a turn's checks take about 3 minutes, not 5 and a half

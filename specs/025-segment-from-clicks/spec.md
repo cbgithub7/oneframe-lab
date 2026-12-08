@@ -2,6 +2,7 @@
 
 Status: in progress ([PR #95](https://github.com/cbgithub7/oneframe-lab/pull/95))
 Owner approval: 2026-12-05, with 025 to 027 as one decision (first draft); re-approved by Cody 2026-12-08 as revised (folds the UX Reviewer's 2026-12-05 wording and criteria)
+AC2's "the graph's failure kind" now names it, kind node (architecture.md's table), and the off-photo click and box sentences drop "or use a larger photo"; both are clarifications, no new approval (Product Lead, 2026-12-08).
 
 The first of two specs for handoff step 4's first half (segmentation);
 [026](../026-clicks-and-masks-page/spec.md) puts it on the page. It gives the first consumer to
@@ -28,7 +29,7 @@ segmenter and runs on the GTX 1070 and on the processor.
 3. **A click outside the photo, or clicks made on another photo, are refused before any weights
    load.** An out-of-range click names the click number, its position and the photo size, and
    says what to do next: `Click 2 is at (5200, 40); the photo is 4000×3000. Move that click onto
-   the photo, or use a larger photo.` Clicks whose width and height do not match the photo use a
+   the photo.` Clicks whose width and height do not match the photo use a
    different sentence: `These clicks were made for a 4000×3000 photo, but this photo is
    1920×1080. Place the clicks on this photo.` The other clicks stay intact. (`Clicks` carries
    `width` and `height`.)
@@ -66,9 +67,9 @@ segmenter and runs on the GTX 1070 and on the processor.
   click, object and mask, and never logits, prompts or tokens.
 - [ ] AC2: `test_clicks_outside_the_photo_are_refused_before_loading` (`test_model_nodes.py`): a
   click past the photo's edge ends the step in kind `node`, with
-  `Click 2 is at (5200, 40); the photo is 4000×3000. Move that click onto the photo, or use a
-  larger photo.` (click number, position and photo size as in the fixture); the other clicks
-  stay intact; `load` is never called. A `Clicks` width/height unlike the photo's is refused
+  `Click 2 is at (5200, 40); the photo is 4000×3000. Move that click onto the photo.` (click
+  number, position and photo size as in the fixture); the other clicks stay intact; `load` is
+  never called. A `Clicks` width/height unlike the photo's is refused
   with a different sentence, `These clicks were made for a 4000×3000 photo, but this photo is
   1920×1080. Place the clicks on this photo.` (sizes as in the fixture), and must not reuse the
   click-outside sentence.
@@ -83,8 +84,8 @@ segmenter and runs on the GTX 1070 and on the processor.
   sentence with `only a few pixels` in place of `empty`; 32 marked pixels is not tiny and does
   not use either sentence. Also, "a box on the 512 px photo's subject gives one mask"
   (`run_on_cpu.py`, CI `models (cpu)` on Windows and Ubuntu, real weights): one item, the photo's
-  size, binary, covering at least 30 % of the box and at most 10 % of its pixels outside it
-  (thresholds to be set from the spike's run).
+  size, binary, covering at least 20 % of the box and at most 10 % of its pixels outside it (set
+  from SAM 2.1 small's CPU run, 28 % covered).
 - [ ] AC6: "two boxes and a stray point give three masks in order" (same job): three items, boxes
   first, in the order given.
 - [ ] AC7: `test_a_sam2_download_is_refused_when_the_drive_is_short` (`test_model_runs.py` or the
@@ -119,6 +120,9 @@ model's input size and resizes masks back: the memory model's pixel term catches
 
 - Added: the tests named above, including `test_an_empty_or_tiny_mask_says_so` with 0, 31 and 32
   pixel fixtures; `test_two_boxes_and_a_stray_click_give_three_objects_in_order`;
+  `test_the_coverage_bar_is_20_percent_covered_and_10_percent_outside`;
+  `test_a_mask_of_the_wrong_size_is_refused`; `test_each_size_is_built_from_its_sam21_config`;
+  `test_a_run_that_cannot_fit_is_a_memory_failure`;
   `test_when_empty_names_a_single_input_with_lists_and_every_output_is_a_collection`;
   `test_a_download_is_checked_against_the_drive_as_a_whole_before_any_file_starts`;
   `test_a_download_that_will_not_fit_says_what_it_needs_what_is_free_and_where`;
@@ -169,6 +173,8 @@ AC8 "pending hardware".
   sdist only, is a pinned source kept out of the lock: the install compiles nothing.
 - `run_on_cpu.py`'s thresholds, from SAM 2.1 small's CPU run (28 % and 57 % covered, 0 % outside):
   20 % covered and 10 % outside, leaving room for another size.
+- The off-photo click and box sentences end at "onto the photo": a larger photo is never the fix (UX Reviewer, 2026-12-08).
+- If a click is off the photo and the weights aren't downloaded yet, the download offer comes first; the click sentence still appears on the first run after the download (Product Lead, 2026-12-08).
 
 ## Out of scope
 

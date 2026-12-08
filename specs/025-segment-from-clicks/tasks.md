@@ -19,5 +19,5 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
   hard-coding test still passes. AC7 (tool).
 - [x] 5. **CI `models (cpu)`** and `collected.txt`. AC5 (real weights), AC6.
 - [x] 6. **Docs and the end.** nodes.md, the handoff; the full checks; `/code-review`. AC8 waits
-  on a local session after a free-space check on the target drive. (The handoff is left to the
-  owner, as this run was told; AC8 is pending hardware.)
+  on a local session after a free-space check on the target drive. The handoff names step 4 in
+  progress (PR #95) and lists 025 AC8 under Waiting on a local session.

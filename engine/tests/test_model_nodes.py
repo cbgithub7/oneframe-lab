@@ -190,9 +190,7 @@ TINY = (
     "The mask for this object is only a few pixels. "
     "Try another spot, or a negative click to cut something out."
 )
-OFF_PHOTO = (
-    "Click 2 is at (5200, 40); the photo is 4000×3000. Move that click onto the photo, or use a larger photo."
-)
+OFF_PHOTO = "Click 2 is at (5200, 40); the photo is 4000×3000. Move that click onto the photo."
 OTHER_PHOTO = (
     "These clicks were made for a 4000×3000 photo, but this photo is 1920×1080. "
     "Place the clicks on this photo."
@@ -212,16 +210,25 @@ def clicks(width: int, height: int, points: list[Any] = (), boxes: list[Any] = (
     return {"width": width, "height": height, "points": list(points), "boxes": list(boxes)}
 
 
+# One click asks for three readings. They differ, and the best score is not the first, so taking
+# index 0 instead of the best is a different mask.
+BEST_OF_THREE = ((40, 0.2), (80, 0.95), (20, 0.4))
+ONE_SCORE = 0.5  # one reading's score; 1/2, so rounding it cannot drift
+
+
 class FakeSam:
     """SAM 2's two modules as node.py imports them. `built` lists each build (so a test knows
     whether anything loaded), `asked` each object the predictor was asked for, as box, points,
-    labels and whether it asked for three readings; the i-th object's mask marks `marked[i]` pixels
-    (else 100), the photo's size, the first of them in reading order."""
+    labels and whether it asked for three readings. One reading marks `marked[i]` pixels (else 100).
+    Three readings are BEST_OF_THREE, different masks and scores. `mask_shape` is (height, width)
+    when a reading should not be the photo's size. The stand-in records the config and the checkpoint
+    bytes; it does not load a model."""
 
-    def __init__(self, marked: list[int] | None = None) -> None:
+    def __init__(self, marked: list[int] | None = None, mask_shape: tuple[int, int] | None = None) -> None:
         self.built: list[dict[str, Any]] = []
         self.asked: list[dict[str, Any]] = []
         self.marked = list(marked or [])
+        self.mask_shape = mask_shape
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> FakeSam:
         fake = self
@@ -255,12 +262,19 @@ class FakeSam:
                         "several": multimask_output,
                     }
                 )
-                height, width = self.shape
-                flat = np.zeros(height * width, dtype=bool)
-                flat[:count] = True
+                height, width = fake.mask_shape or self.shape
                 readings = 3 if multimask_output else 1
-                masks = np.stack([flat.reshape(height, width)] * readings).astype(np.float32)
-                return masks, np.linspace(0.9, 0.5, readings), None
+                if readings == 1:
+                    flat = np.zeros(height * width, dtype=bool)
+                    flat[:count] = True
+                    masks = flat.reshape(1, height, width).astype(np.float32)
+                    scores = np.array([ONE_SCORE])
+                else:
+                    masks = np.zeros((readings, height, width), dtype=np.float32)
+                    for index, (pixels, _score) in enumerate(BEST_OF_THREE):
+                        masks[index].reshape(-1)[:pixels] = 1
+                    scores = np.array([score for _pixels, score in BEST_OF_THREE])
+                return masks, scores, None
 
         modules = {
             "sam2": types.ModuleType("sam2"),
@@ -414,7 +428,8 @@ def test_clicks_outside_the_photo_are_refused_before_loading(
 ) -> None:
     """Spec 025, AC2: a click past the photo's edge ends the step in kind `node`, in words that name
     the click, where it is and the photo's size; clicks made for another photo's size get their own
-    sentence; nothing loads, and the clicks are as they were given."""
+    sentence; nothing loads, and the clicks are as they were given. NaN and either infinity are off
+    the photo too, in the same sentence."""
     sam = FakeSam().install(monkeypatch)
     world = Segmenting(tmp_path)
     large = world.photo(4000, 3000)
@@ -438,18 +453,32 @@ def test_clicks_outside_the_photo_are_refused_before_loading(
     assert sam.built == []
     # The edges: a click is a pixel, so x = width is off; a box corner is an edge, so it may lie on it.
     small = world.photo(64, 48)
+    onto_click = "Move that click onto the photo."
+    onto_box = "Move that box onto the photo."
     for given_here, refused in (
-        (clicks(64, 48, [point(64, 10)]), "Click 1 is at (64, 10); the photo is 64×48."),
-        (clicks(64, 48, [point(5, -0.5)]), "Click 1 is at (5, -0.5); the photo is 64×48."),
+        (clicks(64, 48, [point(64, 10)]), f"Click 1 is at (64, 10); the photo is 64×48. {onto_click}"),
+        (clicks(64, 48, [point(5, -0.5)]), f"Click 1 is at (5, -0.5); the photo is 64×48. {onto_click}"),
+        (
+            clicks(64, 48, [point(float("nan"), 2)]),
+            f"Click 1 is at (nan, 2); the photo is 64×48. {onto_click}",
+        ),
+        (
+            clicks(64, 48, [point(3, float("inf"))]),
+            f"Click 1 is at (3, inf); the photo is 64×48. {onto_click}",
+        ),
+        (
+            clicks(64, 48, [point(float("-inf"), 4)]),
+            f"Click 1 is at (-inf, 4); the photo is 64×48. {onto_click}",
+        ),
         (
             clicks(64, 48, [], [box(0, 0, 64, 48), box(2, 2, 65, 20)]),
-            "Box 2 reaches (65, 20); the photo is 64×48.",
+            f"Box 2 reaches (65, 20); the photo is 64×48. {onto_box}",
         ),
     ):
         events.clear()
         world.run(small, given_here, events)
         failed = the_failure(events)
-        assert failed["kind"] == "node" and failed["message"].startswith(refused), failed["message"]
+        assert (failed["kind"], failed["message"]) == ("node", refused), failed
     assert sam.built == []
     events.clear()
     on_edges = clicks(64, 48, [point(63, 47), point(0, 0)], [box(0, 0, 64, 48)])
@@ -479,7 +508,9 @@ def test_no_clicks_gives_an_empty_collection(tmp_path: Path, events: Events) -> 
     assert result.status == "failed" and len(of_step(events, "node.fit")) == 1
     failed = the_failure(events)
     small = next(f for f in world.registry.get(SEGMENTER).files if f.name == "small")
-    assert (failed["kind"], failed["reason"], failed["bytes_left"]) == ("files", "not_downloaded", small.size)
+    # Kind first: a memory failure carries no reason, and reading it first would be a KeyError.
+    assert failed["kind"] == "files", failed
+    assert (failed.get("reason"), failed.get("bytes_left")) == ("not_downloaded", small.size)
     assert re.fullmatch(
         re.escape(
             "segment.sam2 at size small reads files that are not ready: small (not downloaded, "
@@ -502,10 +533,10 @@ def test_an_empty_or_tiny_mask_says_so(
     result = world.run(world.photo(64, 48), given, events)
     assert result.status == "done", result.error
     masks = result.collections["seg"]["masks"]
-    assert [(m.meta["object"], m.meta["marked"], m.meta.get("note")) for m in masks] == [
-        (1, 0, EMPTY),
-        (2, 31, TINY),
-        (3, 32, None),
+    assert [(m.meta["object"], m.meta["marked"], m.meta.get("note"), m.meta.get("score")) for m in masks] == [
+        (1, 0, EMPTY, ONE_SCORE),
+        (2, 31, TINY, ONE_SCORE),
+        (3, 32, None, ONE_SCORE),
     ]
     for mask in masks:
         with Image.open(mask.path) as image:
@@ -523,7 +554,8 @@ def test_two_boxes_and_a_stray_click_give_three_objects_in_order(
 ) -> None:
     """Spec 025, requirement 2 and AC6 without weights: each box is an object, in the order drawn,
     with the clicks inside it (the first box that holds a click takes it); the clicks outside every
-    box together make one more, last. One click alone asks for the model's three readings."""
+    box together make one more, last. One click alone asks for the model's three readings, and the
+    mask given is the best-scoring of the three, which is not the first."""
     sam = FakeSam().install(monkeypatch)
     world = Segmenting(tmp_path)
     photo = world.photo(100, 80)
@@ -540,11 +572,104 @@ def test_two_boxes_and_a_stray_click_give_three_objects_in_order(
         {"box": [20, 20, 60, 60], "points": [[50, 50]], "labels": [1], "several": False},
         {"box": None, "points": [[5, 70], [90, 10]], "labels": [1, 0], "several": False},
     ]
-    assert [m.meta["object"] for m in result.collections["seg"]["masks"]] == [1, 2, 3]
+    masks = result.collections["seg"]["masks"]
+    assert [(m.meta["object"], m.meta.get("score")) for m in masks] == [
+        (1, ONE_SCORE),
+        (2, ONE_SCORE),
+        (3, ONE_SCORE),
+    ]
     sam.asked.clear()
     events.clear()
-    assert world.run(photo, clicks(100, 80, [point(5, 70)]), events).status == "done"
+    alone = world.run(photo, clicks(100, 80, [point(5, 70)]), events)
+    assert alone.status == "done", alone.error
     assert sam.asked == [{"box": None, "points": [[5, 70]], "labels": [1], "several": True}]
+    (chosen,) = alone.collections["seg"]["masks"]
+    best_pixels, best_score = max(BEST_OF_THREE, key=lambda pair: pair[1])
+    assert (chosen.meta.get("marked"), chosen.meta.get("score")) == (best_pixels, best_score)
+    assert best_pixels != BEST_OF_THREE[0][0]  # the best is not index 0, so argmax -> 0 fails here
+
+
+def test_a_mask_of_the_wrong_size_is_refused(
+    tmp_path: Path, events: Events, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A mask that is not the photo's size is refused, in words that name both sizes. The check is
+    what refuses it: without the check the run would keep the mask."""
+    FakeSam(mask_shape=(10, 12)).install(monkeypatch)
+    world = Segmenting(tmp_path)
+    result = world.run(world.photo(64, 48), clicks(64, 48, [], [box(0, 0, 20, 20)]), events)
+    assert result.status == "failed", result.error
+    failed = the_failure(events)
+    assert (failed["kind"], failed["message"]) == (
+        "node",
+        "SAM 2.1 gave a 12×10 mask for a 64×48 photo.",
+    ), failed
+
+
+SAM21 = {
+    "tiny": "configs/sam2.1/sam2.1_hiera_t.yaml",
+    "small": "configs/sam2.1/sam2.1_hiera_s.yaml",
+    "base_plus": "configs/sam2.1/sam2.1_hiera_b+.yaml",
+    "large": "configs/sam2.1/sam2.1_hiera_l.yaml",
+}
+
+
+@pytest.mark.parametrize("size", list(SAM21))
+def test_each_size_is_built_from_its_sam21_config(
+    tmp_path: Path, events: Events, monkeypatch: pytest.MonkeyPatch, size: str
+) -> None:
+    """Each size is built from the SAM 2.1 config upstream names for it. The stand-in records that
+    path and does not load the weights."""
+    sam = FakeSam().install(monkeypatch)
+    world = Segmenting(tmp_path)
+    result = world.run(world.photo(32, 24), clicks(32, 24, [point(1, 1)]), events, size=size)
+    assert result.status == "done", result.error
+    assert [built["config"] for built in sam.built] == [SAM21[size]]
+
+
+def test_a_run_that_cannot_fit_is_a_memory_failure(tmp_path: Path, events: Events) -> None:
+    """Small's fp32 weights and the working memory, both 30000 MB, cannot fit the test machine.
+    The step fails kind memory, and that failure has no reason: the kind declares none, and the
+    other memory failures carry none either. The kind is read first, so a missing reason is an
+    assertion, not a KeyError."""
+    world = Segmenting(tmp_path)
+    path = world.tmp / "nodes" / SEGMENTER / "node.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["memory"]["weights"]["small"]["fp32"] = 30000
+    manifest["memory"]["working"]["mb"] = 30000
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    world.registry = discover([world.tmp / "nodes"])
+    assert not world.registry.problems, world.registry.problems
+    result = world.run(world.photo(64, 48), clicks(64, 48, [point(1, 1)]), events)
+    assert result.status == "failed", result.error
+    failed = the_failure(events)
+    assert failed["kind"] == "memory", failed
+    assert "reason" not in failed
+    assert of_step(events, "node.fit") != [] and of_step(events, "node.start") == []
+
+
+def test_the_coverage_bar_is_20_percent_covered_and_10_percent_outside(tmp_path: Path) -> None:
+    """Spec 025, AC5: masks_check fails a box at 19% covered and at 11% of its pixels outside it,
+    and passes 20% covered and 10% outside. Those are COVERED and OUTSIDE."""
+    from models import run_on_cpu
+
+    size = (200, 100)
+    want = run_on_cpu.Case("bar", clicks(200, 100), [{"box": [0, 0, 100, 100]}])
+
+    def painted(name: str, inside: int, spilled: int) -> Any:
+        pixels = np.zeros((100, 200), dtype=np.uint8)
+        pixels[:, :100].flat[:inside] = 255
+        pixels[:, 100:].flat[:spilled] = 255
+        Image.fromarray(pixels).save(tmp_path / name)
+        return types.SimpleNamespace(path=tmp_path / name)
+
+    masks = [
+        painted("covered-19.png", 1900, 0),
+        painted("covered-20.png", 2000, 0),
+        painted("outside-10.png", 9000, 1000),
+        painted("outside-11.png", 8900, 1100),
+    ]
+    got = [run_on_cpu.masks_check([mask], want, size)[0] is None for mask in masks]
+    assert got == [False, True, True, False], [run_on_cpu.masks_check([m], want, size)[0] for m in masks]
 
 
 def test_run_on_cpu_feeds_a_node_that_needs_clicks(tmp_path: Path) -> None:
