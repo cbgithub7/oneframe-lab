@@ -247,6 +247,12 @@ def test_a_download_that_will_not_fit_says_what_it_needs_what_is_free_and_where(
     assert same is not None
     assert "needs 1,000,000,001 bytes, but the drive has only 1,000,000,000 bytes free" in same.message
     assert files.size_text(184_416_285) == "184 MB" and files.size_text(999) == "999 bytes"
+    # Rounding that would reach 1000 of a unit reads as the next unit up.
+    assert (files.size_text(999_600_000), files.size_text(999_600)) == ("1.0 GB", "1 MB")
+    up = files.space_short(where, 999_700_000, 400_000_000)
+    assert up is not None and up.message.startswith(
+        "This download needs 1.0 GB, but the drive has only 400 MB"
+    )
     # with no figure given, the drive itself is read
     monkeypatch.setattr(files, "free_bytes", lambda _path: 10)
     assert files.space_short(tmp_path, 11) is not None and files.space_short(tmp_path, 10) is None

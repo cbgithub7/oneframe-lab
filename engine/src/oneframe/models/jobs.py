@@ -35,7 +35,7 @@ from oneframe.files import FileLock, SpaceShort, lock_file, sha256_file, space_s
 from oneframe.journal import end_when_free, engine_crash
 from oneframe.manifest import Manifest
 from oneframe.models.schema import FileSpec
-from oneframe.models.store import Store, StoreRefused
+from oneframe.models.store import Presence, Store, StoreRefused
 from oneframe.models.transport import DownloadFailed, Transfer
 from oneframe.node import Emit
 
@@ -257,9 +257,10 @@ class Jobs:
         )
         first: dict[str, Any] | None = None
         stopped = False
-        short = self._short(job) if job.what == "download" else None
+        held = self._held(job) if job.what == "download" else {}
+        short = self._short(job, held)
         if short is not None:
-            first = self._refused(job, short, emit, base)
+            first = self._refused(job, held, short, emit, base)
         for outcome in job.files if first is None else ():
             if job.stop.is_set():
                 stopped = True
@@ -314,29 +315,47 @@ class Jobs:
             return protocol.event("model.done", **base, files=files, dropped=dropped)
         return protocol.event("model.done", **base, files=files)
 
-    def _short(self, job: Job) -> SpaceShort | None:
-        """Whether everything this download has left to fetch fits on the store's drive, before any
-        file starts (spec 025): a file already present needs nothing, a partial only what it lacks."""
+    def _held(self, job: Job) -> dict[str, Presence]:
+        """What the store holds of each file of this download, by sha256, before it starts."""
         state = self.store.state()
-        left = 0
-        for spec in job.specs.values():
-            found = self.store.presence(spec.sha256, spec.size, state)
-            if found.status != "present":
-                left += spec.size - (found.have if found.status == "partial" else 0)
-        return space_short(self.store.layout.models, left, self.store.free_bytes()) if left else None
+        return {sha: self.store.presence(sha, spec.size, state) for sha, spec in job.specs.items()}
 
-    def _refused(self, job: Job, short: SpaceShort, emit: Emit, base: dict[str, Any]) -> dict[str, Any]:
-        """Every file of a download that will not fit fails, `no_space`, and none starts."""
-        failed = DownloadFailed(short.message, "no_space", 0, short.next).to_json(kept=0)
+    def _short(self, job: Job, held: dict[str, Presence]) -> SpaceShort | None:
+        """Whether all a download would write fits on the store's drive, before any file starts
+        (spec 025): a missing file all of it, a partial what it lacks, the others nothing. A drive
+        that cannot be read is left to each transfer's own check, which fails that file."""
+        left = sum(held[sha].to_fetch(spec.size) for sha, spec in job.specs.items() if sha in held)
+        if not left:
+            return None
+        try:
+            free = self.store.free_bytes()
+        except OSError:
+            return None
+        return space_short(self.store.layout.models, left, free)
+
+    def _refused(
+        self, job: Job, held: dict[str, Presence], short: SpaceShort, emit: Emit, base: dict[str, Any]
+    ) -> dict[str, Any]:
+        """A download that will not fit starts no file: each that needed bytes fails, `no_space`,
+        keeping what its partial holds; one already present says so. Gives the first failure."""
+        first: dict[str, Any] | None = None
         for outcome in job.files:
+            found = held[outcome.sha256]
+            if found.status == "present":
+                outcome.outcome = "present"
+                continue
+            kept = found.have if found.status == "partial" else 0
+            failed = DownloadFailed(short.message, "no_space", kept, short.next).to_json(kept=kept)
             outcome.outcome, outcome.failure = "failed", failed
+            first = first or failed
             emit(
                 protocol.event(
                     "model.file",
                     **{**base, "file": outcome.name, "sha256": outcome.sha256, "phase": "failed", **failed},
                 )
             )
-        return failed
+        assert first is not None  # a download short of space has a file to fetch
+        return first
 
     def _phase(self, job: Job, outcome: Outcome, emit: Emit, phase: str, **detail: Any) -> None:
         emit(

@@ -264,6 +264,7 @@ def _fetch(
         stop,
         phase=lambda phase, detail: say({"event": "pin.phase", "file": name, "phase": phase, **detail}),
         free_bytes=store.free_bytes,
+        space_at=store.layout.models,
         **options,
     )
     sha, size = transfer.run()

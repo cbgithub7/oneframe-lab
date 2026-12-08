@@ -160,7 +160,9 @@ AC8 "pending hardware".
 - The empty step's record keeps the hint (`hint`, `empty`); `node.done` is unchanged.
 - The space check covers a whole download job before its first file: all it has left to fetch,
   a partial counting what it lacks; exactly the free space fits. `files.space_short` words it, for
-  028 too.
+  028 too. Its `size_text` is a second size formatter beside `runs._mb` (one decimal of MB): the
+  space sentence needs requirement 8's rounding and two figures that never read the same; moving
+  the older messages onto it is 028's error polish.
 - `iopath` is a stand-in (used only to read a pretrained trunk when training); antlr4 4.9.3, an
   sdist only, is a pinned source kept out of the lock: the install compiles nothing.
 - `run_on_cpu.py`'s thresholds, from SAM 2.1 small's CPU run (28 % and 57 % covered, 0 % outside):

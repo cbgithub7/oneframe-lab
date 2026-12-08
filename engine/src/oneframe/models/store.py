@@ -67,6 +67,14 @@ class Presence:
     have: int  # bytes on disk: the whole file when present, else what a partial holds
     why: str = ""
 
+    def to_fetch(self, size: int) -> int:
+        """The bytes a download of this file would write (spec 025's space check): all of a missing
+        one, what a partial lacks, and none for the rest, which a download checks again (changed),
+        refuses (newer, unreadable) or has (present) without fetching."""
+        if self.status == "missing":
+            return size
+        return size - self.have if self.status == "partial" else 0
+
 
 def check_sha256(sha: str) -> str:
     if not _SHA256.match(sha):

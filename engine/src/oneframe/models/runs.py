@@ -163,8 +163,9 @@ def check_files(store: Store | None, manifest: Manifest, values: Mapping[str, An
     message = f"{manifest.id}{at} reads files that are not ready: {described}."
     if present is not None:
         message += f" Its {manifest.files_by} {present} is downloaded."
-    if store is not None and reason != "downloading":
-        message += _space(store, left)
+    fetch = sum(found.to_fetch(spec.size) for spec, found in missing)
+    if store is not None and fetch and reason != "downloading" and state not in ("newer", "unreadable"):
+        message += _space(store, fetch)
     command = f"npm run models:download -- {manifest.id}"
     if checkpoint is not None and checkpoint != manifest.default_checkpoint:
         command += f" --checkpoint {checkpoint}"
@@ -178,9 +179,9 @@ def check_files(store: Store | None, manifest: Manifest, values: Mapping[str, An
 
 
 def _space(store: Store, left: int) -> str:
-    """Whether what a run lacks would fit on the store's drive, as the free-space check before a
-    download says it (spec 025), so the failure that offers the download says so first; nothing
-    when the drive cannot be read."""
+    """Whether the bytes a download of what a run lacks would write fit on the store's drive, as
+    the free-space check before a download says it (spec 025), so the failure that offers the
+    download says so first; nothing when the drive cannot be read."""
     try:
         free = store.free_bytes()
     except OSError:

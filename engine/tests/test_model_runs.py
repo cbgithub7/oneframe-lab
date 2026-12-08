@@ -190,6 +190,7 @@ def test_a_changed_file_reads_as_changed(
         "it was modified after it was checked",
     )
     assert failed["next"].startswith("Download again (npm run models:download -- test.reader)")
+    assert "drive" not in failed["message"], "re-checking a changed file writes nothing, so needs no space"
     blob.write_bytes(SMALL[:-10])  # truncated
     events.clear()
     scheduler(data, node_root).run(graph(), events.append)

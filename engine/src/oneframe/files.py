@@ -223,9 +223,14 @@ def size_text(size: int) -> str:
 
 
 def _size(size: int, decimals: int | None) -> str:
-    for scale, unit, default in _UNITS:
+    """In the largest unit it reaches, or the next one up where rounding would make it 1000."""
+    for index, (scale, unit, default) in enumerate(_UNITS):
+        places = default if decimals is None else decimals
         if size >= scale:
-            return f"{size / scale:.{default if decimals is None else decimals}f} {unit}"
+            if index and round(size / scale, places) >= 1000:
+                scale, unit, default = _UNITS[index - 1]
+                places = default if decimals is None else decimals
+            return f"{size / scale:.{places}f} {unit}"
     return f"{size} bytes"
 
 
