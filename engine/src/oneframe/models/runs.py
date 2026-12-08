@@ -7,13 +7,18 @@ and modification time unchanged since. Otherwise the node fails with kind `files
 the bytes left to fetch and a checkpoint that is downloaded, if there is one, and no process starts.
 
 While a run's node reads files, its process lists them in its own folder under `cache/tmp/`
-(`reading.json`), so a remove or verify in any process can tell which files a run is using.
+(`reading.json`), so a remove or verify in any process can tell which files a run is using. One
+process may run several graphs at once (spec 023): its list is the union of what each reads,
+written again as each starts and ends.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import logging
+import threading
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -25,11 +30,17 @@ from oneframe.manifest import Manifest
 from oneframe.memory.fit import Checkpoints
 from oneframe.models.store import Presence, Store
 
+LOGGER = logging.getLogger(__name__)
 READING = "reading.json"
 READING_FORMAT = 1
 # The reason a node gives when several of its files are missing for different reasons: the one a
 # person must act on first.
 ORDER = ("changed", "downloading", "incomplete", "not_downloaded")
+# What this process's runs read, by list: each file with how many runs read it, under one lock;
+# and a second lock that one writer of a list holds at a time.
+_LISTED: dict[Path, Counter[str]] = {}
+_LISTING = threading.Lock()
+_WRITING = threading.Lock()
 
 
 class FilesMissing(Failure):
@@ -166,17 +177,57 @@ def check_files(store: Store | None, manifest: Manifest, values: Mapping[str, An
 
 @contextlib.contextmanager
 def reading(folder: Path | None, shas: list[str]) -> Iterator[None]:
-    """List the files a run is reading in this process's own folder for as long as the block runs."""
+    """List the files a run is reading in this process's own folder for as long as the block runs,
+    beside those of the process's other runs: the list goes only when the last of them ends."""
     if folder is None or not shas:
         yield
         return
-    path = folder / READING
-    write_json(path, {"format": READING_FORMAT, "sha256": sorted(set(shas))})
+    path, read = folder / READING, set(shas)
+    with _LISTING:
+        _LISTED.setdefault(path, Counter()).update(read)
+    try:
+        _write_listed(path)
+    except BaseException:  # a run that cannot list what it reads does not start, nor stays listed
+        _unlisted(path, read)
+        raise
     try:
         yield
     finally:
-        with contextlib.suppress(OSError):
-            path.unlink()
+        _unlisted(path, read)
+
+
+def _unlisted(path: Path, read: set[str]) -> None:
+    """One run's files taken off the process's list: the list written again, or emptied with the
+    last run. A list that cannot be written again is logged, never the run's failure."""
+    with _LISTING:
+        listed = _LISTED.get(path, Counter())
+        listed.subtract(read)
+        for sha in [sha for sha, runs in listed.items() if runs <= 0]:
+            del listed[sha]
+        if not listed:
+            _LISTED.pop(path, None)
+    try:
+        _write_listed(path)
+    except OSError as exc:
+        LOGGER.warning("could not write the list of files this process reads, %s: %s", path, exc)
+
+
+def _write_listed(path: Path) -> None:
+    """Write what this process's runs read now, one writer at a time and outside `_LISTING`, so a
+    write that waits for a held file (write_json retries for MOVE_WAIT_S on Windows) never holds up
+    another run's count. Each writer reads the count as it writes, so the last write is the newest.
+    With nothing read, the list goes; a list that will not go (a reader holds it on Windows) is
+    written empty instead, so it never names a file after every run has ended."""
+    with _WRITING:
+        with _LISTING:
+            shas = sorted(_LISTED.get(path, ()))
+        if shas:
+            write_json(path, {"format": READING_FORMAT, "sha256": shas})
+            return
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            write_json(path, {"format": READING_FORMAT, "sha256": []})
 
 
 def in_use(layout: Layout) -> set[str]:

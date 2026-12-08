@@ -5,6 +5,7 @@ environment variable, no path that names the user, and no hub token."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import threading
@@ -17,7 +18,7 @@ from conftest import NO_GPU, Events
 
 from oneframe import diagnose, journal
 from oneframe.cache import Cache
-from oneframe.executors import ProcessExecutor
+from oneframe.executors import ProcessExecutor, _Tail
 from oneframe.graph import Graph
 from oneframe.journal import Journal, prune
 from oneframe.layout import Layout
@@ -301,3 +302,179 @@ def test_redaction_catches_urls_and_wsl_spellings() -> None:
         ("C:\\Users\\José (Work)", "file:///C:/Users/Jos%c3%a9%20%28Work%29/x"),  # all encoded, lower case
     ):
         assert diagnose.redact(url, [home]).startswith("file:///C:/Users/<user>/"), url
+
+
+def test_a_journal_still_open_is_never_pruned(tmp_path: Path) -> None:
+    """Spec 023: several runs go at once, so the journal a later run's prune finds oldest may be an
+    earlier run's, still open; it is kept until it closes, and pruned after."""
+    folder = tmp_path / "journals"
+    going = Journal(folder, "run-long")
+    try:
+        os.utime(going.path, (1, 1))  # the oldest of them
+        for n in range(3):
+            (folder / f"later-{n}.ndjson").write_text("{}\n", encoding="utf-8")
+        gone = prune(folder, 1, 10**9, "*.ndjson")
+        assert going.path not in gone and going.path.is_file(), "an open journal is never pruned"
+        assert len(gone) == 2, "the others past the bound go"
+    finally:
+        going.close()
+    os.utime(going.path, (1, 1))
+    assert going.path in prune(folder, 1, 10**9, "*.ndjson"), "once closed, it is pruned like any other"
+
+
+class _ClosedLate:
+    """A file handle whose close first lets `before` run: another run's prune, at that moment."""
+
+    def __init__(self, handle: Any, before: Callable[[], None]) -> None:
+        self.handle, self.before = handle, before
+
+    def write(self, text: str) -> int:
+        return self.handle.write(text)
+
+    def flush(self) -> None:
+        self.handle.flush()
+
+    def close(self) -> None:
+        self.before()
+        self.handle.close()
+
+
+def test_a_journal_or_step_log_is_never_pruned_as_it_opens_or_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another run's prune in the moment a journal or a step log is created, and in the moment it
+    closes, finds it listed as open: it neither deletes it nor tries to (spec 023's fix-up)."""
+    caplog.set_level(logging.WARNING, logger="oneframe.journal")
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    pruned: list[Path] = []
+
+    def another_prune(path: Path) -> None:
+        os.utime(path, (1, 1))  # the oldest, with a newer one beside it: the first a prune takes
+        (folder / f"newer{path.suffix}").write_text("{}\n", encoding="utf-8")
+        pruned.extend(prune(folder, 1, 10**9, f"*{path.suffix}"))
+
+    opened = Path.open
+
+    def opening(self: Path, *args: Any, **kw: Any) -> Any:
+        handle = opened(self, *args, **kw)
+        if self.parent == folder and not self.name.startswith("newer"):
+            another_prune(self)  # created, and not yet written to
+        return handle
+
+    monkeypatch.setattr(Path, "open", opening)
+    going = Journal(folder, "run-long")
+    tail = _Tail(folder / "run-long-n.log")
+    monkeypatch.setattr(Path, "open", opened)
+    for path, owner in ((going.path, going), (folder / "run-long-n.log", tail)):
+        assert owner._handle is not None, path
+        late: Any = _ClosedLate(owner._handle, lambda path=path: another_prune(path))
+        owner._handle = late
+    going.close()
+    tail.close()
+
+    for path in (going.path, folder / "run-long-n.log"):
+        assert path.is_file() and path not in pruned, f"{path.name} was pruned while it was open"
+    tried = [r.getMessage() for r in caplog.records if "could not prune" in r.getMessage()]
+    assert not tried, f"a prune tried to delete an open file: {tried}"
+    for path in (going.path, folder / "run-long-n.log"):
+        os.utime(path, (1, 1))
+        assert path in prune(folder, 1, 10**9, f"*{path.suffix}"), "once closed, it is pruned like any other"
+
+
+def test_a_file_listed_open_after_a_prune_began_is_not_pruned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step log reused by an attempt's retry (`<run>-<step>.log`) is listed as open by `writing`
+    while another run's prune is already going through the folder: that prune leaves it, since it
+    looks at the list again as it deletes (spec 023's fix-up, round 2)."""
+    folder = tmp_path / "steps"
+    folder.mkdir()
+    reused = folder / "run-n.log"
+    reused.write_text("the first attempt\n", encoding="utf-8")
+    os.utime(reused, (1, 1))  # the oldest: the first a prune takes
+    (folder / "newer.log").write_text("x\n", encoding="utf-8")
+    stat = Path.stat
+
+    def looked_at(self: Path, *args: Any, **kw: Any) -> Any:
+        found = stat(self, *args, **kw)
+        if self == reused:
+            journal.writing(reused)  # the retry lists it, between the prune's look and its delete
+        return found
+
+    monkeypatch.setattr(Path, "stat", looked_at)
+    try:
+        gone = prune(folder, 1, 10**9, "*.log")
+    finally:
+        monkeypatch.undo()
+        journal.written(reused)
+    assert reused not in gone and reused.is_file(), "a file listed open is never pruned"
+
+
+def test_a_file_two_writers_open_stays_listed_until_both_are_done(tmp_path: Path) -> None:
+    """Two `writing` of one path (two attempts' step log, say) need two `written` before a prune may
+    take it; and a journal's name carries its thread, so two journals opened at once on two threads
+    are never one file (spec 023's fix-up, round 2)."""
+    folder = tmp_path / "steps"
+    folder.mkdir()
+    shared = folder / "run-n.log"
+    shared.write_text("x\n", encoding="utf-8")
+    (folder / "newer.log").write_text("x\n", encoding="utf-8")
+
+    def pruned() -> bool:
+        os.utime(shared, (1, 1))
+        return shared in prune(folder, 1, 10**9, "*.log")
+
+    journal.writing(shared)
+    journal.writing(shared)
+    journal.written(shared)
+    assert not pruned(), "one writer still has it open"
+    journal.written(shared)
+    assert pruned(), "once both are done, it is pruned like any other"
+
+    names: list[str] = []
+
+    def opened() -> None:
+        made = Journal(tmp_path / "journals", "run-same")
+        names.append(made.path.name)
+        made.close()
+
+    threads = [threading.Thread(target=opened) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    idents = {str(thread.ident) for thread in threads}
+    assert {name.split("-")[1] for name in names} == idents, names
+
+
+def test_an_attempts_own_prune_keeps_the_log_an_earlier_attempt_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step's retry writes to the same log as its first attempt (`<run>-<step>.log`): the prune
+    the retry makes before it opens the log never takes that log, however old it is among the
+    others, so the first attempt's lines stay beside the retry's (spec 023's fix-up, round 2)."""
+    monkeypatch.setattr(journal, "STEP_LOGS_KEEP", 2)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    first = logs / "r-s.log"
+    first.write_text("the first attempt\n", encoding="utf-8")
+    os.utime(first, ns=(10**9, 10**9))  # the oldest
+    for n in range(3):
+        (logs / f"other-{n}.log").write_text("x\n", encoding="utf-8")
+    folder = tmp_path / "node"
+    folder.mkdir()
+    code = "import sys\n\ndef run(ctx):\n    print('the retry', file=sys.stderr)\n"
+    (folder / "node.py").write_text(code, encoding="utf-8")
+    job = Job(
+        node="test.log",
+        folder=folder,
+        entry="node.py:run",
+        out_dir=tmp_path / "out",
+        run="r",
+        step="s",
+        attempt=2,
+    )
+    ProcessExecutor(Path(sys.executable), log_dir=logs).execute(job, lambda _e: None, threading.Event())
+    kept = first.read_text(encoding="utf-8")
+    assert "the first attempt" in kept and "the retry" in kept, kept
