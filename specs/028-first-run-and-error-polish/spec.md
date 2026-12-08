@@ -2,7 +2,8 @@
 
 Status: approved
 Owner approval: 2026-12-05, to run alongside 025; this revision folds the UX Reviewer's
-2026-12-05 wording into the approved criteria
+2026-12-05 wording into the approved criteria; the UX Reviewer's two #79 follow-ups
+(a run's end and the bar; card wording) are added as requirement 8 and in requirement 3
 
 A coherent pass, alongside [025](../025-segment-from-clicks/spec.md), that a single
 coding agent can do. It lands after spec 023 is merged (recommended: after the #79 fix-up).
@@ -50,7 +51,9 @@ download do not always state sizes or refuse when the drive is short.
    uses three columns that need about 980 px). Changing the graph, including New, clears the
    old run status (`newGraph` in `app/renderer/main.js` does not clear the status line that
    `openNamed` does). "Warning: slow" is explained as
-   `This may take about {N} seconds on this machine, from the last fit.`
+   `This may take about {N} seconds on this machine, from the last fit.` A queued card names
+   its graphics card (`slotText` in `app/renderer/run-view.js`) as "the card" when the
+   hardware profile has exactly one card, and "card N" (1-based) when it has more than one.
 4. **The can't-run banner** uses the visible label (for example "Photo"), not the internal
    param name (`engine/src/oneframe/graph.py`, `parameter {name} needs a value` for
    `source.image`'s `path`), links to the card, and Run is disabled with a tooltip. Wording:
@@ -76,6 +79,12 @@ download do not always state sizes or refuse when the drive is short.
    list. Each of these refusals, the can't-run banner, and free-space refusals, stays until
    the person acts, and remains visible after the next `renderBar` or status update. They are
    announced through `aria-live`.
+8. **A run's end replaces a success notice in the bar** (after #79 merges). Today a bar
+   notice beats run status (`statusLine` in `app/renderer/run-view.js`), so "Saved as …"
+   can hide "The run is done." or "The run ended with a failure: …" until the next click.
+   When a run ends, its end line replaces a success notice; refusals and the broken-graph
+   warning still stay until the person acts. `acted()` counts keyboard shortcuts as acting,
+   not only click, change and submit.
 
 ## Acceptance criteria
 
@@ -99,7 +108,9 @@ download do not always state sizes or refuse when the drive is short.
   fit.`; titles come first and facets/ids are behind hover or Advanced; at 800×600 the graph,
   cards, Run/Install/Stop, banners and tooltips stay visible and usable, and no horizontal
   overflow hides a primary control; Install is disabled with a keyboard-reachable tooltip
-  when the runtime is in use.
+  when the runtime is in use; a queued card says "Queued for the card" on a one-card
+  hardware profile, and "Queued for card 1" / "card 2" when there are more (`slotText`,
+  `test_a_queued_card_says_the_card_only_on_a_one_card_machine`).
 - [ ] AC4: `test_install_everything_states_size_and_checks_space` (page plus
   `test_model_transport.py` or `test_model_runs.py`): "Install everything this graph needs"
   shows the total size and, with free space faked below it, refuses with the needed size, the
@@ -118,6 +129,10 @@ download do not always state sizes or refuse when the drive is short.
   one error path (unwritable data folder or a short-drive download) is recorded.
 - [ ] AC7: `npm audit` has no critical finding for `cross-spawn` (a dev dependency, 7.0.6 in
   the lock at the time of writing).
+- [ ] AC8: `test_a_runs_end_replaces_a_success_notice` (`tests/app/page.test.js`): with
+  "Saved as …" in the bar, a run's end replaces it with "The run is done." or "The run
+  ended with a failure: …"; a refusal or the broken-graph warning stays; a keyboard
+  shortcut counts as acting, as a click, a change or a submit does.
 
 ## Design
 
@@ -138,8 +153,8 @@ a golden file); e2e timing on Install-everything (deadlines name what they wait 
 
 ## Verification
 
-AC1 to AC5 in `npm run check` and `npm run engine:check`, in CI on Windows and Ubuntu. AC7
-in the same PR (`npm audit`). AC6 a local session with `/local-session`, report under
+AC1 to AC5 and AC8 in `npm run check` and `npm run engine:check`, in CI on Windows and Ubuntu.
+AC7 in the same PR (`npm audit`). AC6 a local session with `/local-session`, report under
 `specs/028-first-run-and-error-polish/reports/`.
 
 ## Decisions taken
