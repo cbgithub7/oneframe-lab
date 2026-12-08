@@ -153,7 +153,7 @@ def test_a_download_is_checked_against_the_drive_as_a_whole_before_any_file_star
     free = [len(SHARED) + len(SMALL) - 1]
     monkeypatch.setattr(Store, "free_bytes", lambda _self: free[0])
     end = run_job(engine, events, "models.download", node="test.files")
-    assert (end["event"], end["reason"], end["kept"]) == ("model.failed", "no_space", 0)
+    assert (end["event"], end.get("reason"), end.get("kept")) == ("model.failed", "no_space", 0), end
     assert [f["outcome"] for f in end["files"]] == ["failed", "failed"]
     assert hub.requests() == []
     store = Store(engine.data)

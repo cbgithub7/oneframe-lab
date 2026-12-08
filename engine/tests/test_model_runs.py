@@ -314,7 +314,7 @@ def test_a_sam2_download_is_refused_when_the_drive_is_short(
 
     end = download()
     models = Layout(engine.data).models
-    assert (end["event"], end["reason"]) == ("model.failed", "no_space")
+    assert (end["event"], end.get("reason")) == ("model.failed", "no_space"), end
     assert end["message"] == (
         f"This download needs {round(small.size / 1e6)} MB, but the drive has only 100 MB free ({models})."
     )

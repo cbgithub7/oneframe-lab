@@ -343,6 +343,13 @@ def of_step(events: Events, kind: str, step: str = "seg") -> list[dict[str, Any]
     return [e for e in events.of(kind) if e.get("step") == step]
 
 
+def the_failure(events: Events, step: str = "seg") -> dict[str, Any]:
+    """The step's one failure; that it failed, and once, is the test's to say."""
+    failures = of_step(events, "node.failed", step)
+    assert len(failures) == 1, f"the step should fail once, and it ended {[e['event'] for e in events]}"
+    return failures[0]
+
+
 def strings_of(value: Any) -> list[str]:
     if isinstance(value, str):
         return [value]
@@ -416,7 +423,7 @@ def test_clicks_outside_the_photo_are_refused_before_loading(
     )
     result = world.run(large, given, events)
     assert result.status == "failed"
-    (failed,) = of_step(events, "node.failed")
+    failed = the_failure(events)
     assert (failed["kind"], failed["message"]) == ("node", OFF_PHOTO)
     assert sam.built == [] and of_step(events, "node.start") != []  # it started, and loaded nothing
     kept = result.outputs["clicks"]["clicks"]
@@ -426,7 +433,7 @@ def test_clicks_outside_the_photo_are_refused_before_loading(
     result = world.run(
         world.photo(1920, 1080), clicks(4000, 3000, [point(100, 100), point(3000, 2000)]), events
     )
-    (failed,) = of_step(events, "node.failed")
+    failed = the_failure(events)
     assert (failed["kind"], failed["message"]) == ("node", OTHER_PHOTO)
     assert sam.built == []
     # The edges: a click is a pixel, so x = width is off; a box corner is an edge, so it may lie on it.
@@ -441,7 +448,7 @@ def test_clicks_outside_the_photo_are_refused_before_loading(
     ):
         events.clear()
         world.run(small, given_here, events)
-        (failed,) = of_step(events, "node.failed")
+        failed = the_failure(events)
         assert failed["kind"] == "node" and failed["message"].startswith(refused), failed["message"]
     assert sam.built == []
     events.clear()
@@ -470,7 +477,7 @@ def test_no_clicks_gives_an_empty_collection(tmp_path: Path, events: Events) -> 
     events.clear()
     result = world.run(photo, clicks(320, 240, [point(10, 10)]), events)
     assert result.status == "failed" and len(of_step(events, "node.fit")) == 1
-    (failed,) = of_step(events, "node.failed")
+    failed = the_failure(events)
     small = next(f for f in world.registry.get(SEGMENTER).files if f.name == "small")
     assert (failed["kind"], failed["reason"], failed["bytes_left"]) == ("files", "not_downloaded", small.size)
     assert re.fullmatch(

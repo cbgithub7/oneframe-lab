@@ -32,6 +32,7 @@ from fixtures.hosts import (
 )
 from fixtures.store import sha
 
+from oneframe import files
 from oneframe.errors import Stopped
 from oneframe.models import transport
 from oneframe.models.transport import DownloadFailed, Policy, Transfer
@@ -238,6 +239,23 @@ def test_too_little_space_is_refused_before_the_first_byte(hosts: Hosts, tmp_pat
     url = hosts.add_file("/depth_pro.pt", DATA)
     with _failed("no_space"):
         _transfer(url, tmp_path / SHA, free_bytes=lambda: len(DATA) - 1).run()
+    assert hosts.requests() == []
+
+
+def test_with_no_reader_given_the_drive_itself_is_read_before_the_first_byte(
+    hosts: Hosts, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 025: a transfer told no free-space reader still checks the drive (files.free_bytes),
+    and a refusal names the folder it was told, the size and the space, and what to do next."""
+    url = hosts.add_file("/depth_pro.pt", DATA)
+    monkeypatch.setattr(files, "free_bytes", lambda _path: len(DATA) - 1)
+    where = tmp_path / "models"
+    with _failed("no_space") as caught:
+        _transfer(url, tmp_path / SHA, space_at=where).run()
+    assert str(caught.value) == (  # 1 MiB and a byte less read the same rounded, so in bytes
+        f"This download needs 1,048,576 bytes, but the drive has only 1,048,575 bytes free ({where})."
+    )
+    assert caught.value.next == files.SPACE_NEXT and caught.value.kept == 0
     assert hosts.requests() == []
 
 
