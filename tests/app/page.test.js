@@ -390,6 +390,32 @@ test("a run.start the answer does not name is not followed", () => {
   assert.equal(statusLine(state)?.text, "The run is done.");
 });
 
+test("a run.start the answer does not name gives back the cards it took", () => {
+  // Round 3, item 8: an earlier run left three cards done and cached. One press waits, and a
+  // run.start of a run the page did not start takes it, and all three cards. The answer names
+  // another run, whose order covers only one of them: the two it does not take show again what the
+  // earlier run left, not the stranger's "waiting".
+  /** @type {import("../../app/protocol.js").Page.Value} */
+  const depth = { type: "Depth", facets: {}, meta: {}, trust: null, key: "k:depth" };
+  /** @param {string} step */
+  const cached = (step) => ({ event: /** @type {const} */ ("node.cached"), run: "old", step, node: "x.y", key: "k", outputs: { depth } });
+  let state = runView(started(starting(), "old"), { event: "run.start", run: "old", order: ["photo", "wait", "quick"], notes: [] });
+  for (const step of ["photo", "wait", "quick"]) state = runView(state, cached(step));
+  state = runView(state, { event: "run.done", run: "old", outputs: {} });
+  const left = state.cards;
+
+  state = starting(state);
+  const press = state.pressed;
+  state = runView(state, { event: "run.start", run: "stranger", order: ["photo", "wait", "quick"], notes: [] });
+  assert.equal(state.cards.wait.phase, "waiting", "the stranger took the card");
+  state = started(state, "mine", press);
+  state = runView(state, { event: "run.start", run: "mine", order: ["photo"], notes: [] });
+  assert.deepEqual([state.cards.wait.phase, state.cards.quick.phase], ["cached", "cached"], "the cards it did not take show what they showed");
+  assert.deepEqual([state.cards.wait.outputs, state.cards.quick.outputs], [left.wait.outputs, left.quick.outputs]);
+  assert.deepEqual([state.cards.photo.phase, state.owner.photo, state.owner.wait], ["waiting", "mine", "old"]);
+  assert.deepEqual(state.took, {}, "nothing is kept of the stranger");
+});
+
 test("Stop before a run starts says the run was stopped, never nothing", () => {
   // Spec 023's fix-up, round 2: Stop pressed while a press's run has not started (its graph.run
   // still queued, then taken off the engine's queue, which the page sees as a refused press): the

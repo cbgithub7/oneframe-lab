@@ -28,7 +28,8 @@
  * @typedef {{ ended: Ended, failure?: Failure }} RunEnd
  * @typedef {{ run: string | null, pending: number, presses: number[], pressed: number, early: Record<string, Event[]>,
  *   expected: string[], runs: Record<string, RunEnd>, seq: Record<string, number>, owner: Record<string, string>,
- *   cards: Record<string, Card>, ended: Ended, failure?: Failure, stopping: number, stopped: number }} RunState
+ *   cards: Record<string, Card>, ended: Ended, failure?: Failure, stopping: number, stopped: number,
+ *   took: Record<string, Took> }} RunState
  *   Every run this page started (spec 023): `run` the newest, whose ending `ended` and `failure`
  *   say; `presses` the numbers of the presses the engine has not answered, in order, and `pending`
  *   how many they are; `pressed` the last press's number; `early` the events of a run whose
@@ -36,7 +37,11 @@
  *   answer says which; `expected` the runs the engine answered whose run.start has not come; `seq`
  *   each run's place, its press's number; `owner` the run each card shows, the newest that named
  *   its step; `stopping` how many runs were going or starting when Stop was last pressed (0: not
- *   since a press); `stopped` the number of the last press a Stop covered.
+ *   since a press); `stopped` the number of the last press a Stop covered; `took`, for a run whose
+ *   run.start took the only press waiting before its answer came, what it took.
+ * @typedef {{ cards: Record<string, Card | undefined>, owner: Record<string, string | undefined> }} Took
+ *   the cards and owners of the steps a run took, as they were before, should its press's answer
+ *   name another run
  * @typedef {{ state: string, text: string }} Line the bar's words and their state (`data-state`)
  */
 
@@ -80,7 +85,7 @@ export function offerFor(failure) {
 export function idle() {
   return {
     run: null, pending: 0, presses: [], pressed: 0, early: {}, expected: [], runs: {}, seq: {}, owner: {}, cards: {}, ended: null,
-    stopping: 0, stopped: 0,
+    stopping: 0, stopped: 0, took: {},
   };
 }
 
@@ -145,7 +150,11 @@ export function starting(state = idle()) {
  * @param {RunState} state @param {string} run @param {number} [press] @returns {RunState}
  */
 export function started(state, run, press = state.presses[0]) {
-  if (run in state.runs) return state; // its run.start came first, and took its place
+  if (run in state.runs) {
+    // Its run.start came first, and took its place: what it took is its own now.
+    const { [run]: _took, ...took } = state.took;
+    return run in state.took ? { ...state, took } : state;
+  }
   if (!state.presses.includes(press)) {
     const taker = Object.keys(state.seq).find((other) => state.seq[other] === press);
     if (taker === undefined) return state; // not a press waiting for an answer
@@ -160,17 +169,26 @@ export function started(state, run, press = state.presses[0]) {
 }
 
 /**
- * A run this page followed that it did not start: its cards no longer follow it, and the bar
- * forgets it.
+ * A run this page followed that it did not start: the cards it took show again what they showed
+ * before it, each with the run that held it then, and the bar forgets it.
  * @param {RunState} state @param {string} run @returns {RunState}
  */
 function disowned(state, run) {
   const { [run]: _run, ...runs } = state.runs;
   const { [run]: _seq, ...seq } = state.seq;
-  const owner = Object.fromEntries(Object.entries(state.owner).filter(([, other]) => other !== run));
-  const next = { ...state, runs, seq, owner, expected: state.expected.filter((other) => other !== run) };
+  const { [run]: was = { cards: {}, owner: {} }, ...took } = state.took;
+  /** @type {Record<string, string>} */
+  const owner = {};
+  for (const [step, other] of Object.entries(state.owner)) if (other !== run) owner[step] = other;
+  for (const [step, other] of Object.entries(was.owner)) if (other !== undefined) owner[step] = other;
+  const next = { ...state, runs, seq, owner, took, expected: state.expected.filter((other) => other !== run) };
+  const cards = keptEarlier(next);
+  for (const [step, card] of Object.entries(was.cards)) {
+    if (card === undefined) delete cards[step];
+    else cards[step] = card;
+  }
   const bar = state.run === run ? { run: null, ended: /** @type {Ended} */ (null), failure: undefined } : {};
-  return { ...next, cards: keptEarlier(next), ...bar };
+  return { ...next, cards, ...bar };
 }
 
 /**
@@ -321,6 +339,7 @@ const UNQUEUED = { queued: undefined };
 export function runView(state, event) {
   if (!("run" in event)) return state;
   if (event.event === "run.start") {
+    let guessed = false; // it took the only press waiting, before the answer could say it is that press's
     if (!(state.expected.includes(event.run) || event.run in state.runs)) {
       if (state.pending === 0) return state; // no press of this page's waits for a run
       // Come before its answer: its place is its press's, known only from the answer, unless one
@@ -329,6 +348,7 @@ export function runView(state, event) {
         return { ...state, early: { ...state.early, [event.run]: [event] } };
       }
       state = { ...unanswered(state, []), seq: { ...state.seq, [event.run]: state.presses[0] } };
+      guessed = true;
     }
     const { seq } = state;
     const place = seq[event.run];
@@ -344,7 +364,11 @@ export function runView(state, event) {
     const cards = keptEarlier({ ...state, runs, owner });
     for (const step of taken) cards[step] = { phase: "waiting" };
     const left = state.expected.filter((run) => run !== event.run);
-    const moved = { ...state, expected: left, runs, owner, cards };
+    /** @type {Took} */
+    const was = { cards: {}, owner: {} };
+    for (const step of taken) [was.cards[step], was.owner[step]] = [state.cards[step], state.owner[step]];
+    const took = guessed ? { ...state.took, [event.run]: was } : state.took;
+    const moved = { ...state, expected: left, runs, owner, cards, took };
     // The bar follows the newest run.
     return newer(state.run) ? { ...moved, run: event.run, ended: null, failure: undefined } : moved;
   }
