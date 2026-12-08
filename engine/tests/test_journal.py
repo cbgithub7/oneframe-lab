@@ -409,3 +409,40 @@ def test_a_file_listed_open_after_a_prune_began_is_not_pruned(
         monkeypatch.undo()
         journal.written(reused)
     assert reused not in gone and reused.is_file(), "a file listed open is never pruned"
+
+
+def test_a_file_two_writers_open_stays_listed_until_both_are_done(tmp_path: Path) -> None:
+    """Two `writing` of one path (two attempts' step log, say) need two `written` before a prune may
+    take it; and a journal's name carries its thread, so two journals opened at once on two threads
+    are never one file (spec 023's fix-up, round 2)."""
+    folder = tmp_path / "steps"
+    folder.mkdir()
+    shared = folder / "run-n.log"
+    shared.write_text("x\n", encoding="utf-8")
+    (folder / "newer.log").write_text("x\n", encoding="utf-8")
+
+    def pruned() -> bool:
+        os.utime(shared, (1, 1))
+        return shared in prune(folder, 1, 10**9, "*.log")
+
+    journal.writing(shared)
+    journal.writing(shared)
+    journal.written(shared)
+    assert not pruned(), "one writer still has it open"
+    journal.written(shared)
+    assert pruned(), "once both are done, it is pruned like any other"
+
+    names: list[str] = []
+
+    def opened() -> None:
+        made = Journal(tmp_path / "journals", "run-same")
+        names.append(made.path.name)
+        made.close()
+
+    threads = [threading.Thread(target=opened) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    idents = {str(thread.ident) for thread in threads}
+    assert {name.split("-")[1] for name in names} == idents, names
