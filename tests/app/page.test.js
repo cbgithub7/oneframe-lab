@@ -484,15 +484,46 @@ test("a card given back shows what its run said while another held it", () => {
   assert.equal(state.runs.old.ended, "done");
 });
 
+test("a card taken twice comes back as its run left it", () => {
+  // Round 3, /code-review: "old" is running "photo" when a run.start takes the press and the card,
+  // and the next press's run.start takes it in turn. "old" finishes "photo", an item at a time,
+  // and itself. Both runs are disowned, the second first and then the first, and the other way
+  // round: "photo" comes back done, its two items counted once each.
+  /** @param {number} item */
+  const done = (item) => ({ event: /** @type {const} */ ("node.done"), run: "old", step: "photo", node: "x.y", key: `k${item}`,
+    attempt: 1, item, of: 2, seconds: 1, peak_vram_mb: null, peak_reserved_mb: null, peak_ram_mb: null, made_with: {},
+    outputs: { depth: DEPTH } });
+  for (const order of [["first", "second"], ["second", "first"]]) {
+    let state = runView(started(starting(), "old"), { event: "run.start", run: "old", order: ["photo"], notes: [] });
+    state = runView(state, { event: "node.start", run: "old", step: "photo", node: "x.y", where: "engine", key: "k0", attempt: 1 });
+    state = starting(state);
+    /** @type {Record<string, number>} */
+    const press = { first: state.pressed };
+    state = runView(state, { event: "run.start", run: "stranger", order: ["photo", "wait"], notes: [] });
+    state = runView(state, done(0));
+    state = starting(state);
+    press.second = state.pressed;
+    state = runView(state, { event: "run.start", run: "later", order: ["photo"], notes: [] });
+    state = runView(runView(state, done(1)), { event: "run.done", run: "old", outputs: {} });
+    for (const which of order) state = started(state, which === "first" ? "mine" : "yours", press[which]);
+    const photo = state.cards.photo;
+    assert.deepEqual([state.owner.photo, photo.phase, photo.items, photo.seconds], ["old", "done", { done: 2, of: 2, ran: true }, 2],
+      `disowned ${order.join(", then ")}`);
+    assert.deepEqual(state.took, {});
+  }
+});
+
 test("a press refused after a run.start took it gives back what that run took", () => {
   // Round 3, /code-review: a run.start takes the one press waiting; the press is then refused.
-  // That run was not this page's: the bar does not follow it and its cards go back.
+  // That run was not this page's: its cards go back, and the bar says again how the run before it
+  // ended.
   let state = starting(oldRunCached(["photo", "wait"]));
   const before = state;
   const press = state.pressed;
   state = runView(state, { event: "run.start", run: "stranger", order: ["photo", "wait"], notes: [] });
   state = refused(state, before, press);
-  assert.equal(state.run, null, "the bar does not follow it");
+  assert.equal(state.run, "old", "the bar follows the run before it again");
+  assert.deepEqual(statusLine(state), { state: "ready", text: "The run is done." });
   assert.ok(!("stranger" in state.runs));
   assert.deepEqual([state.owner.photo, state.cards.photo.phase, state.cards.wait.phase], ["old", "cached", "cached"]);
   assert.deepEqual(state.took, {});

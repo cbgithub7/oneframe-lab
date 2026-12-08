@@ -39,9 +39,9 @@
  *   its step; `stopping` how many runs were going or starting when Stop was last pressed (0: not
  *   since a press); `stopped` the number of the last press a Stop covered; `took`, for a run whose
  *   run.start took the only press waiting before its answer came, what it took.
- * @typedef {{ cards: Record<string, Card | undefined>, owner: Record<string, string | undefined>, missed: Event[] }} Took
- *   the cards and owners of the steps a run took, as they were before, and the events their owners
- *   said since, which those cards did not show, should its press's answer name another run
+ * @typedef {{ cards: Record<string, Card | undefined>, owner: Record<string, string | undefined> }} Took
+ *   the cards and owners of the steps a run took, as they were before, each card kept up to date
+ *   with what its owner says since, should its press's answer name another run
  * @typedef {{ state: string, text: string }} Line the bar's words and their state (`data-state`)
  */
 
@@ -156,7 +156,7 @@ export function started(state, run, press = state.presses[0]) {
     return run in state.took ? { ...state, took } : state;
   }
   if (!state.presses.includes(press)) {
-    const taker = Object.keys(state.seq).find((other) => state.seq[other] === press);
+    const taker = takerOf(state, press);
     if (taker === undefined) return state; // not a press waiting for an answer
     state = disowned(state, taker);
   }
@@ -168,56 +168,47 @@ export function started(state, run, press = state.presses[0]) {
   return next;
 }
 
+/** The run whose run.start took `press` before the press's answer came, if one did. @param {RunState} state @param {number} press */
+const takerOf = (state, press) => Object.keys(state.seq).find((other) => state.seq[other] === press);
+
 /**
  * A run this page followed that it did not start: each card it took and still holds shows again
- * what it showed before, held by the run that held it then, which then catches up on the events
- * it said meanwhile; a card a newer run took from it since is the newer run's to give back so; and
- * the bar forgets it.
+ * what its run before shows now, held by that run; a card a newer run took from it since is the
+ * newer run's to give back so; and the bar follows the newest run left.
  * @param {RunState} state @param {string} run @returns {RunState}
  */
 function disowned(state, run) {
   const { [run]: _run, ...runs } = state.runs;
   const { [run]: _seq, ...seq } = state.seq;
-  const { [run]: was = { cards: {}, owner: {}, missed: [] }, ...kept } = state.took;
-  const back = Object.keys(was.cards).filter((step) => state.owner[step] === run);
+  const { [run]: was = { cards: {}, owner: {} }, ...kept } = state.took;
   /** @type {Record<string, Took>} */
   const took = {};
   for (const [taker, its] of Object.entries(kept)) {
-    const handed = Object.keys(its.owner).filter((step) => its.owner[step] === run && step in was.cards);
-    if (handed.length === 0) took[taker] = its;
-    else {
-      const cards = { ...its.cards };
-      const owner = { ...its.owner };
-      for (const step of handed) [cards[step], owner[step]] = [was.cards[step], was.owner[step]];
-      took[taker] = { cards, owner, missed: [...was.missed, ...its.missed] };
+    const cards = { ...its.cards };
+    const owner = { ...its.owner };
+    for (const step of Object.keys(was.cards)) {
+      if (its.owner[step] === run) [cards[step], owner[step]] = [was.cards[step], was.owner[step]];
     }
+    took[taker] = { cards, owner };
   }
+  const back = Object.keys(was.cards).filter((step) => state.owner[step] === run);
   /** @type {Record<string, string>} */
   const owner = {};
   for (const [step, other] of Object.entries(state.owner)) if (other !== run) owner[step] = other;
   for (const step of back) if (was.owner[step] !== undefined) owner[step] = /** @type {string} */ (was.owner[step]);
-  const next = { ...state, runs, seq, owner, took, expected: state.expected.filter((other) => other !== run) };
-  const cards = keptEarlier(next);
+  /** @type {Record<string, Card>} */
+  const shown = { ...state.cards };
   for (const step of back) {
     const card = was.cards[step];
-    if (card === undefined) delete cards[step];
-    else cards[step] = card;
+    if (card === undefined) delete shown[step];
+    else shown[step] = card;
   }
-  const bar = state.run === run ? { run: null, ended: /** @type {Ended} */ (null), failure: undefined } : {};
-  let caught = { ...next, cards, ...bar };
-  for (const event of was.missed) caught = viewed(caught, event); // kept already by any run holding the rest
-  return caught;
-}
-
-/**
- * The runs that took, before their answer, a card `run` held and still hold it: `steps` those
- * cards, or any of them.
- * @param {RunState} state @param {string} run @param {string[] | null} steps
- */
-function keptFor(state, run, steps) {
-  return Object.entries(state.took).filter(([taker, was]) => Object.keys(was.owner)
-    .some((step) => was.owner[step] === run && state.owner[step] === taker && (steps === null || steps.includes(step))))
-    .map(([taker]) => taker);
+  const next = { ...state, runs, seq, owner, took, cards: shown, expected: state.expected.filter((other) => other !== run) };
+  const cards = keptEarlier(next);
+  if (state.run !== run) return { ...next, cards };
+  const newest = Object.keys(runs).reduce((a, b) => (seq[a] > seq[b] ? a : b), "");
+  const bar = newest ? { run: newest, ended: runs[newest].ended, failure: runs[newest].failure } : { run: null, ended: null, failure: undefined };
+  return { ...next, cards, ...bar };
 }
 
 /**
@@ -316,7 +307,7 @@ export function slotText(queued) {
 export function refused(state, before, press = state.presses[0]) {
   if (!state.presses.includes(press)) {
     // A run.start took this press before its answer; no run came of it, so that run was not its.
-    const taker = Object.keys(state.seq).find((other) => state.seq[other] === press);
+    const taker = takerOf(state, press);
     if (taker !== undefined) state = disowned(state, taker);
   }
   const left = unanswered(state, state.presses.filter((p) => p !== press));
@@ -373,13 +364,30 @@ const UNQUEUED = { queued: undefined };
 export function runView(state, event) {
   const next = viewed(state, event);
   if (!("run" in event) || event.event === "run.start" || !(event.run in state.runs)) return next;
-  // A run that took one of this run's cards before its answer keeps this run's events for it, in
-  // case it is disowned and gives the card back.
-  const steps = "step" in event && !event.event.startsWith("run.") ? [String(event.step)] : null;
-  const keepers = keptFor(state, event.run, steps);
-  if (keepers.length === 0) return next;
-  const took = { ...next.took };
-  for (const taker of keepers) took[taker] = { ...took[taker], missed: [...took[taker].missed, event] };
+  // A card a run took from this one before its answer is kept as this run would show it, in case
+  // that run is disowned and gives it back.
+  const only = "step" in event && !event.event.startsWith("run.") ? String(event.step) : null;
+  /** @type {Record<string, Took>} */
+  const took = {};
+  for (const [taker, its] of Object.entries(state.took)) {
+    const steps = Object.keys(its.owner).filter((step) => its.owner[step] === event.run && (only === null || step === only));
+    if (steps.length === 0) {
+      took[taker] = its;
+      continue;
+    }
+    const cards = { ...state.cards };
+    const owner = { ...state.owner };
+    for (const step of steps) {
+      const card = its.cards[step];
+      if (card === undefined) delete cards[step];
+      else cards[step] = card;
+      owner[step] = event.run;
+    }
+    const shadow = viewed({ ...state, cards, owner }, event).cards;
+    const kept = { ...its.cards };
+    for (const step of steps) kept[step] = shadow[step];
+    took[taker] = { ...its, cards: kept };
+  }
   return { ...next, took };
 }
 
@@ -413,7 +421,7 @@ function viewed(state, event) {
     for (const step of taken) cards[step] = { phase: "waiting" };
     const left = state.expected.filter((run) => run !== event.run);
     /** @type {Took} */
-    const was = { cards: {}, owner: {}, missed: [] };
+    const was = { cards: {}, owner: {} };
     for (const step of taken) [was.cards[step], was.owner[step]] = [state.cards[step], state.owner[step]];
     const took = guessed ? { ...state.took, [event.run]: was } : state.took;
     const moved = { ...state, expected: left, runs, owner, cards, took };
