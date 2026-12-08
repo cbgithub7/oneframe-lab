@@ -3,21 +3,48 @@
 Each model node in `nodes/` is fitted at its defaults on every machine of `fixtures/machines.py`, and
 on each of them with 50 GB of system memory free, for the card its runtime's plan picks. What the
 fit should do is worked out from the node's own estimates and each device's budget, never from a
-card: so the test holds the rule, not the figures, which a local session fits again (spec 005)."""
+card: so the test holds the rule, not the figures, which a local session fits again (spec 005).
+
+Spec 025: the segmenter (segment.sam2) as a person meets it: its ports and its offer to download,
+clicks off the photo or made on another photo refused before anything loads, no clicks giving an
+empty collection, empty and tiny masks saying so, and the objects clicks make. Its runs are in this
+process, with SAM 2's two modules faked, so they need neither its runtime nor its weights."""
 
 from __future__ import annotations
 
+import ast
+import dataclasses
+import json
+import re
+import shutil
+import sys
+import types
+from pathlib import Path
 from typing import Any
 
+import numpy as np
+import pytest
+from conftest import Events, HostRuntimes
 from fixtures import machines
+from fixtures.store import put, url_file
+from PIL import Image
 
+from oneframe import BUILTIN_NODES_DIR
+from oneframe.cache import Cache
+from oneframe.executors import EngineExecutor, Executor
+from oneframe.graph import Graph, fits
+from oneframe.inputs import import_file
+from oneframe.layout import Layout
 from oneframe.manifest import Manifest
 from oneframe.memory.estimate import Device, Learned, Target, estimate
 from oneframe.memory.fit import Fit, fit
 from oneframe.memory.settings import Settings
+from oneframe.models.catalog import listing
+from oneframe.models.store import Store
 from oneframe.registry import discover
 from oneframe.runtimes import definition
 from oneframe.runtimes.plan import plan, planned_card
+from oneframe.scheduler import Scheduler
 
 PHOTO = {"width": 1536, "height": 691}  # engine/tests/models/photo-1536.jpg
 FREE = 50000  # MB of system memory free in each machine's roomy twin
@@ -151,3 +178,433 @@ def test_the_model_nodes_fit_a_range_of_machines() -> None:
     }
     for node in ("depth.moge3", "depth.moge2"):
         assert seen[node] >= {"the card at its defaults", "the processor at its defaults"}, node
+
+
+# -- spec 025: the segmenter ------------------------------------------------------------------------
+
+SEGMENTER = "segment.sam2"
+SOURCES = ("source.image", "source.clicks")
+HINT = "No clicks yet, so nothing was segmented. Click the object on the photo."
+EMPTY = "The mask for this object is empty. Try another spot, or a negative click to cut something out."
+TINY = (
+    "The mask for this object is only a few pixels. "
+    "Try another spot, or a negative click to cut something out."
+)
+OFF_PHOTO = (
+    "Click 2 is at (5200, 40); the photo is 4000×3000. Move that click onto the photo, or use a larger photo."
+)
+OTHER_PHOTO = (
+    "These clicks were made for a 4000×3000 photo, but this photo is 1920×1080. "
+    "Place the clicks on this photo."
+)
+MODEL_WORDS = re.compile(r"\b(logits?|prompts?|tokens?)\b", re.IGNORECASE)
+
+
+def point(x: float, y: float, positive: bool = True) -> dict[str, Any]:
+    return {"x": x, "y": y, "positive": positive}
+
+
+def box(x0: float, y0: float, x1: float, y1: float) -> dict[str, float]:
+    return {"x0": x0, "y0": y0, "x1": x1, "y1": y1}
+
+
+def clicks(width: int, height: int, points: list[Any] = (), boxes: list[Any] = ()) -> dict[str, Any]:  # type: ignore[assignment]
+    return {"width": width, "height": height, "points": list(points), "boxes": list(boxes)}
+
+
+class FakeSam:
+    """SAM 2's two modules as node.py imports them. `built` lists each build (so a test knows
+    whether anything loaded), `asked` each object the predictor was asked for, as box, points,
+    labels and whether it asked for three readings; the i-th object's mask marks `marked[i]` pixels
+    (else 100), the photo's size, the first of them in reading order."""
+
+    def __init__(self, marked: list[int] | None = None) -> None:
+        self.built: list[dict[str, Any]] = []
+        self.asked: list[dict[str, Any]] = []
+        self.marked = list(marked or [])
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> FakeSam:
+        fake = self
+
+        def build_sam2(config: str, ckpt_path: str | None = None, device: str = "cuda") -> str:
+            fake.built.append(
+                {"config": config, "weights": Path(str(ckpt_path)).read_bytes(), "device": device}
+            )
+            return "a model"
+
+        class SAM2ImagePredictor:
+            def __init__(self, model: str) -> None:
+                self.shape: tuple[int, int] = (0, 0)
+
+            def set_image(self, rgb: Any) -> None:
+                self.shape = rgb.shape[:2]
+
+            def predict(
+                self,
+                point_coords: Any = None,
+                point_labels: Any = None,
+                box: Any = None,
+                multimask_output: bool = True,
+            ) -> tuple[Any, Any, Any]:
+                count = fake.marked[len(fake.asked)] if len(fake.asked) < len(fake.marked) else 100
+                fake.asked.append(
+                    {
+                        "box": None if box is None else box.tolist(),
+                        "points": None if point_coords is None else point_coords.tolist(),
+                        "labels": None if point_labels is None else point_labels.tolist(),
+                        "several": multimask_output,
+                    }
+                )
+                height, width = self.shape
+                flat = np.zeros(height * width, dtype=bool)
+                flat[:count] = True
+                readings = 3 if multimask_output else 1
+                masks = np.stack([flat.reshape(height, width)] * readings).astype(np.float32)
+                return masks, np.linspace(0.9, 0.5, readings), None
+
+        modules = {
+            "sam2": types.ModuleType("sam2"),
+            "sam2.build_sam": types.ModuleType("sam2.build_sam"),
+            "sam2.sam2_image_predictor": types.ModuleType("sam2.sam2_image_predictor"),
+        }
+        modules["sam2.build_sam"].build_sam2 = build_sam2  # type: ignore[attr-defined]
+        modules["sam2.sam2_image_predictor"].SAM2ImagePredictor = SAM2ImagePredictor  # type: ignore[attr-defined]
+        for name, module in modules.items():
+            monkeypatch.setitem(sys.modules, name, module)
+        return self
+
+
+class InThisProcess:
+    """Every node runs in this process (as an engine node does), so node.py imports the faked
+    modules: no runtime, and no runtime check."""
+
+    def executor(self, manifest: Manifest, device: str) -> Executor:
+        return EngineExecutor()
+
+
+def weights(size: str) -> bytes:
+    return f"stand-in weights for SAM 2.1 {size}".encode() * 50
+
+
+class Segmenting:
+    """A data root and the segmenter with the two sources that feed it. With `faked`, a copy whose
+    checkpoints are small stand-ins, all in the store; else the node as it ships, nothing stored."""
+
+    def __init__(self, tmp_path: Path, faked: bool = True) -> None:
+        self.tmp = tmp_path
+        self.data = tmp_path / "data"
+        root = BUILTIN_NODES_DIR
+        if faked:
+            root = tmp_path / "nodes"
+            for node in (*SOURCES, SEGMENTER):
+                shutil.copytree(BUILTIN_NODES_DIR / node, root / node)
+            path = root / SEGMENTER / "node.json"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            sizes = manifest["params"]["size"]["choices"]
+            manifest["files"] = [url_file(s, weights(s), format="pickle", checkpoints=[s]) for s in sizes]
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            put(self.data, *(weights(s) for s in sizes))
+        self.registry = discover([root])
+        assert not self.registry.problems, self.registry.problems
+
+    def photo(self, width: int, height: int) -> str:
+        path = self.tmp / f"photo-{width}x{height}.png"
+        Image.new("RGB", (width, height), (120, 130, 140)).save(path)
+        return import_file(Layout(self.data), path)[0]
+
+    def run(self, photo: str, given: dict[str, Any], events: Events, **params: Any) -> Any:
+        graph = Graph.from_json(
+            {
+                "version": 1,
+                "nodes": {
+                    "photo": {"node": "source.image", "params": {"path": photo}},
+                    "clicks": {"node": "source.clicks", "params": {"clicks": given}},
+                    "seg": {"node": SEGMENTER, "params": params},
+                },
+                "edges": [
+                    {"from": "photo.image", "to": "seg.image"},
+                    {"from": "clicks.clicks", "to": "seg.clicks"},
+                ],
+            }
+        )
+        scheduler = Scheduler(
+            self.registry,
+            Cache(self.data / "cache" / "objects", self.data / "cache" / "tmp"),
+            runtimes=HostRuntimes(),
+            executors=InThisProcess(),
+            store=Store(self.data),
+            machine=lambda _cards: machines.get("no GPU, 32 GB"),
+            imports=Layout(self.data).inputs,
+        )
+        return scheduler.run(graph, events.append)
+
+
+def of_step(events: Events, kind: str, step: str = "seg") -> list[dict[str, Any]]:
+    return [e for e in events.of(kind) if e.get("step") == step]
+
+
+def strings_of(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for k, v in value.items() if not str(k).startswith("_") for s in strings_of(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in strings_of(v)]
+    return []
+
+
+def test_the_segmenter_declares_clicks_in_and_masks_out(tmp_path: Path, events: Events) -> None:
+    """Spec 025, AC1: its ports, its offer to download each size, and its words."""
+    registry = discover()
+    manifest = registry.get(SEGMENTER)
+    graph = Graph.from_json(
+        {
+            "version": 1,
+            "nodes": {
+                "photo": {"node": "source.image"},
+                "clicks": {"node": "source.clicks"},
+                "seg": {"node": SEGMENTER},
+            },
+            "edges": [],
+        }
+    )
+    offered = {
+        port: {(r["step"], r["port"]): r["how"] for r in fits(graph, f"seg.{port}", registry)["graph"]}
+        for port in ("clicks", "image")
+    }
+    assert offered["clicks"][("clicks", "clicks")] == "direct"
+    assert offered["image"][("photo", "image")] == "direct"
+    assert offered["clicks"].get(("photo", "image"), "no") == "no"
+    masks = manifest.outputs["masks"]
+    assert (masks.type, masks.many, masks.trust) == ("Mask", True, "predicted")
+    assert masks.text() == "Mask[kind=binary, marks=object]*"
+    size = manifest.params["size"]
+    assert (size.choices, size.default, manifest.files_by) == (
+        ("tiny", "small", "base_plus", "large"),
+        "small",
+        "size",
+    )
+    # The card's offer: each size needs downloading, at its pinned size.
+    (row,) = [n for n in listing(Store(tmp_path / "data"), registry)["nodes"] if n["node"] == SEGMENTER]
+    pinned = {f.checkpoints[0]: f.size for f in manifest.files}
+    assert {g["checkpoint"]: (g["status"], g["size"], g["to_fetch"]) for g in row["groups"]} == {
+        s: ("not_downloaded", pinned[s], pinned[s]) for s in size.choices
+    }
+    assert all(pinned[s] > 100_000_000 for s in size.choices)  # real checkpoints, never stand-ins
+    assert [g["checkpoint"] for g in row["groups"] if g["default"]] == ["small"]
+    # Its words: click, object and mask, never the model's.
+    folder = BUILTIN_NODES_DIR / SEGMENTER
+    tree = ast.parse((folder / "node.py").read_text(encoding="utf-8"))
+    code = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    said = code + strings_of(json.loads((folder / "node.json").read_text(encoding="utf-8")))
+    assert [s for s in said if MODEL_WORDS.search(s)] == []
+    words = " ".join(said).lower()
+    assert all(word in words for word in ("click", "object", "mask"))
+
+
+def test_clicks_outside_the_photo_are_refused_before_loading(
+    tmp_path: Path, events: Events, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 025, AC2: a click past the photo's edge ends the step in kind `node`, in words that name
+    the click, where it is and the photo's size; clicks made for another photo's size get their own
+    sentence; nothing loads, and the clicks are as they were given."""
+    sam = FakeSam().install(monkeypatch)
+    world = Segmenting(tmp_path)
+    large = world.photo(4000, 3000)
+    given = clicks(
+        4000, 3000, [point(100, 100), point(5200, 40), point(300, 200, False)], [box(10, 10, 900, 800)]
+    )
+    result = world.run(large, given, events)
+    assert result.status == "failed"
+    (failed,) = of_step(events, "node.failed")
+    assert (failed["kind"], failed["message"]) == ("node", OFF_PHOTO)
+    assert sam.built == [] and of_step(events, "node.start") != []  # it started, and loaded nothing
+    kept = result.outputs["clicks"]["clicks"]
+    assert json.loads(Path(kept.path).read_text(encoding="utf-8")) == given  # the clicks stay as given
+    # Made for another photo: its own sentence, never the click-outside one.
+    events.clear()
+    result = world.run(
+        world.photo(1920, 1080), clicks(4000, 3000, [point(100, 100), point(3000, 2000)]), events
+    )
+    (failed,) = of_step(events, "node.failed")
+    assert (failed["kind"], failed["message"]) == ("node", OTHER_PHOTO)
+    assert sam.built == []
+    # The edges: a click is a pixel, so x = width is off; a box corner is an edge, so it may lie on it.
+    small = world.photo(64, 48)
+    for given_here, refused in (
+        (clicks(64, 48, [point(64, 10)]), "Click 1 is at (64, 10); the photo is 64×48."),
+        (clicks(64, 48, [point(5, -0.5)]), "Click 1 is at (5, -0.5); the photo is 64×48."),
+        (
+            clicks(64, 48, [], [box(0, 0, 64, 48), box(2, 2, 65, 20)]),
+            "Box 2 reaches (65, 20); the photo is 64×48.",
+        ),
+    ):
+        events.clear()
+        world.run(small, given_here, events)
+        (failed,) = of_step(events, "node.failed")
+        assert failed["kind"] == "node" and failed["message"].startswith(refused), failed["message"]
+    assert sam.built == []
+    events.clear()
+    on_edges = clicks(64, 48, [point(63, 47), point(0, 0)], [box(0, 0, 64, 48)])
+    assert world.run(small, on_edges, events).status == "done"
+    assert [(b["config"].rsplit("/", 1)[-1], b["weights"], b["device"]) for b in sam.built] == [
+        ("sam2.1_hiera_s.yaml", weights("small"), "cpu")
+    ]
+
+
+def test_no_clicks_gives_an_empty_collection(tmp_path: Path, events: Events) -> None:
+    """Spec 025, AC3 (and the Product Lead's decision 1): no clicks ends `done` with no masks and
+    the hint, with nothing fitted, started or downloaded, even with no weights in the store; one
+    click, with none, is fitted and offered the download (kind `files`), saying the drive has room."""
+    world = Segmenting(tmp_path, faked=False)
+    photo = world.photo(320, 240)
+    result = world.run(photo, clicks(320, 240), events)
+    assert result.status == "done", result.error
+    assert result.collections["seg"]["masks"] == []
+    assert result.records["seg"]["hint"] == HINT
+    assert of_step(events, "node.fit") == [] and of_step(events, "node.start") == []
+    (done,) = of_step(events, "node.done")
+    assert (
+        done["outputs"] == {"masks": {"type": "Mask", "items": []}} and of_step(events, "node.failed") == []
+    )
+    events.clear()
+    result = world.run(photo, clicks(320, 240, [point(10, 10)]), events)
+    assert result.status == "failed" and len(of_step(events, "node.fit")) == 1
+    (failed,) = of_step(events, "node.failed")
+    small = next(f for f in world.registry.get(SEGMENTER).files if f.name == "small")
+    assert (failed["kind"], failed["reason"], failed["bytes_left"]) == ("files", "not_downloaded", small.size)
+    assert re.fullmatch(
+        re.escape(
+            "segment.sam2 at size small reads files that are not ready: small (not downloaded, "
+            f"{small.size / 1e6:.1f} MB to fetch). The drive has room for it ("
+        )
+        + r"[\d.]+ [GMK]B free\)\.",
+        failed["message"],
+    ), failed["message"]
+    assert failed["next"] == "npm run models:download -- segment.sam2"
+
+
+def test_an_empty_or_tiny_mask_says_so(
+    tmp_path: Path, events: Events, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 025, AC5: a mask of 0 marked pixels says it is empty, one of 31 that it is only a few
+    pixels, each with what to try next; 32 is not tiny and says neither. Each is still given."""
+    FakeSam(marked=[0, 31, 32]).install(monkeypatch)
+    world = Segmenting(tmp_path)
+    given = clicks(64, 48, [], [box(0, 0, 10, 10), box(20, 20, 30, 30), box(40, 0, 64, 48)])
+    result = world.run(world.photo(64, 48), given, events)
+    assert result.status == "done", result.error
+    masks = result.collections["seg"]["masks"]
+    assert [(m.meta["object"], m.meta["marked"], m.meta.get("note")) for m in masks] == [
+        (1, 0, EMPTY),
+        (2, 31, TINY),
+        (3, 32, None),
+    ]
+    for mask in masks:
+        with Image.open(mask.path) as image:
+            pixels = np.asarray(image)
+        assert pixels.shape == (48, 64) and set(np.unique(pixels).tolist()) <= {0, 255}
+        assert int((pixels > 0).sum()) == mask.meta["marked"]
+    assert result.records["seg"]["stats"] == {
+        "objects": 3,
+        "notes": [f"Object 1: {EMPTY}", f"Object 2: {TINY}"],
+    }
+
+
+def test_two_boxes_and_a_stray_click_give_three_objects_in_order(
+    tmp_path: Path, events: Events, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 025, requirement 2 and AC6 without weights: each box is an object, in the order drawn,
+    with the clicks inside it (the first box that holds a click takes it); the clicks outside every
+    box together make one more, last. One click alone asks for the model's three readings."""
+    sam = FakeSam().install(monkeypatch)
+    world = Segmenting(tmp_path)
+    photo = world.photo(100, 80)
+    given = clicks(
+        100,
+        80,
+        [point(25, 25), point(5, 70), point(50, 50), point(90, 10, False)],
+        [box(30, 30, 10, 10), box(20, 20, 60, 60)],  # the first drawn from its far corner
+    )
+    result = world.run(photo, given, events)
+    assert result.status == "done", result.error
+    assert sam.asked == [
+        {"box": [10, 10, 30, 30], "points": [[25, 25]], "labels": [1], "several": False},
+        {"box": [20, 20, 60, 60], "points": [[50, 50]], "labels": [1], "several": False},
+        {"box": None, "points": [[5, 70], [90, 10]], "labels": [1, 0], "several": False},
+    ]
+    assert [m.meta["object"] for m in result.collections["seg"]["masks"]] == [1, 2, 3]
+    sam.asked.clear()
+    events.clear()
+    assert world.run(photo, clicks(100, 80, [point(5, 70)]), events).status == "done"
+    assert sam.asked == [{"box": None, "points": [[5, 70]], "labels": [1], "several": True}]
+
+
+def test_run_on_cpu_feeds_a_node_that_needs_clicks(tmp_path: Path) -> None:
+    """Spec 025, AC7: run_on_cpu finds the node that brings clicks in by its ports, wires it to a
+    node that takes them with each case of the photo's sidecar, says why a sidecar cannot be used,
+    still feeds a depth node only the photo, checks masks against each case, and names no node or
+    runtime in its code."""
+    from models import run_on_cpu
+    from test_rules import _findings, _repo_ids
+
+    registry = discover()
+    source = run_on_cpu.photo_source(registry)
+    clicker = run_on_cpu.source_of(registry, "Clicks")
+    assert (source.id, clicker and clicker.id) == ("source.image", "source.clicks")
+    cases = run_on_cpu.read_cases()
+    assert isinstance(cases, list) and len(cases) >= 2
+    segmenter = registry.get(SEGMENTER)
+    runs = run_on_cpu.runs_for(source, clicker, segmenter, "abc", cases)
+    assert [name for name, _case, _graph in runs] == [f"{SEGMENTER}, {c.name}" for c in cases]
+    _name, case, graph = runs[1]
+    assert isinstance(graph, Graph) and case is not None and case is cases[1]
+    assert graph.nodes["clicks"].node == "source.clicks"
+    assert graph.nodes["clicks"].params == {"clicks": case.clicks}
+    assert graph.nodes["photo"].params == {"path": "abc"}
+    assert sorted((e.src, e.src_port, e.dst, e.dst_port) for e in graph.edges) == [
+        ("clicks", "clicks", "step", "clicks"),
+        ("photo", "image", "step", "image"),
+    ]
+    # A depth node still gets the photo alone.
+    (depth,) = run_on_cpu.runs_for(source, clicker, registry.get("depth.moge2"), "abc", cases)
+    assert isinstance(depth[2], Graph) and set(depth[2].nodes) == {"photo", "step"}
+    # A sidecar that cannot be used is named, and the node's run fails saying so.
+    for text, why in (
+        (None, "is missing"),
+        ("{", "cannot be read"),
+        ('{"cases": []}', "has no cases"),
+        ('{"cases": [{"clicks": {}}]}', "has no name"),
+        ('{"cases": [{"name": "n", "clicks": {"width": 1}}]}', "cases[0]: "),
+        (json.dumps({"cases": [{"name": "n", "clicks": clicks(4, 4), "masks": [{"box": [1]}]}]}), "as a box"),
+    ):
+        sidecar = tmp_path / "photo.box.json"
+        sidecar.unlink(missing_ok=True)
+        if text is not None:
+            sidecar.write_text(text, encoding="utf-8")
+        found = run_on_cpu.read_cases(sidecar)
+        assert isinstance(found, str) and why in found, (text, found)
+        ((_n, _c, refused),) = run_on_cpu.runs_for(source, clicker, segmenter, "abc", found)
+        assert refused == f"it takes clicks, and {found}"
+    # The masks are held to the case, in its order.
+    size = (100, 80)
+
+    def mask(name: str, x0: int, y0: int, x1: int, y1: int) -> Any:
+        pixels = np.zeros((80, 100), dtype=np.uint8)
+        pixels[y0:y1, x0:x1] = 255
+        Image.fromarray(pixels).save(tmp_path / name)
+        return types.SimpleNamespace(path=tmp_path / name)
+
+    want = run_on_cpu.Case("c", clicks(100, 80), [{"box": [0, 0, 50, 40]}, {"point": [90, 70]}])
+    boxed, clicked = mask("a.png", 0, 0, 50, 40), mask("b.png", 80, 60, 100, 80)
+    assert run_on_cpu.masks_check([boxed, clicked], want, size)[0] is None
+    assert "2 masks" in str(
+        run_on_cpu.masks_check([boxed, clicked], dataclasses.replace(want, masks=want.masks * 2), size)[0]
+    )
+    assert "does not hold the click" in str(run_on_cpu.masks_check([boxed, boxed], want, size)[0])
+    assert "covers" in str(run_on_cpu.masks_check([clicked, clicked], want, size)[0])  # in the wrong order
+    assert "not the photo's" in str(run_on_cpu.masks_check([boxed, clicked], want, (80, 100))[0])
+    # It names no node or runtime.
+    module = Path(run_on_cpu.__file__)
+    found, _used = _findings({module.name: module.read_text(encoding="utf-8")}, _repo_ids())
+    assert found == [], found

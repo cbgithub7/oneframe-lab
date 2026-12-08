@@ -140,6 +140,32 @@ def test_checkpoints_are_checked(engine: Engine, pinned_node: dict[str, str]) ->
     assert call(engine, "models.download", node="nobody")["error"]["reason"] == "bad_params"
 
 
+def test_a_download_is_checked_against_the_drive_as_a_whole_before_any_file_starts(
+    engine: Engine,
+    events: Events,
+    pinned_node: dict[str, str],
+    hub: Hosts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 025: what a download has left to fetch, all its files together, is checked against the
+    store's drive before the first starts. One byte short refuses every file, `no_space`, with
+    nothing asked of a host; exactly enough is enough; a partial counts only what it lacks."""
+    free = [len(SHARED) + len(SMALL) - 1]
+    monkeypatch.setattr(Store, "free_bytes", lambda _self: free[0])
+    end = run_job(engine, events, "models.download", node="test.files")
+    assert (end["event"], end["reason"], end["kept"]) == ("model.failed", "no_space", 0)
+    assert [f["outcome"] for f in end["files"]] == ["failed", "failed"]
+    assert hub.requests() == []
+    store = Store(engine.data)
+    partial = store.partial(sha(SMALL))
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    partial.write_bytes(SMALL[:1000])
+    free[0] = len(SHARED) + len(SMALL) - 1000  # exactly what is left
+    end = run_job(engine, events, "models.download", node="test.files")
+    assert end["event"] == "model.done", end
+    assert [f["outcome"] for f in end["files"]] == ["downloaded", "downloaded"]
+
+
 def test_a_file_that_fails_does_not_stop_the_others(
     engine: Engine, events: Events, pinned_node: dict[str, str], hub: Hosts
 ) -> None:

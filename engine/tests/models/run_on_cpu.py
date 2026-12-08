@@ -61,7 +61,7 @@ class Case:
 
     name: str
     clicks: dict[str, Any]
-    masks: list[dict[str, list[float]]]
+    masks: list[dict[str, list[int]]]
 
 
 def read_cases(sidecar: Path = SIDECAR) -> list[Case] | str:
