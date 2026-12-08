@@ -65,7 +65,7 @@ segmenter and runs on the GTX 1070 and on the processor.
   card's offer shows "needs download" with the pin sizes; user-facing strings in the node say
   click, object and mask, and never logits, prompts or tokens.
 - [ ] AC2: `test_clicks_outside_the_photo_are_refused_before_loading` (`test_model_nodes.py`): a
-  click past the photo's edge ends the step in the graph's failure kind, with
+  click past the photo's edge ends the step in kind `node`, with
   `Click 2 is at (5200, 40); the photo is 4000×3000. Move that click onto the photo, or use a
   larger photo.` (click number, position and photo size as in the fixture); the other clicks
   stay intact; `load` is never called. A `Clicks` width/height unlike the photo's is refused
@@ -118,8 +118,12 @@ model's input size and resizes masks back: the memory model's pixel term catches
 ## Tests
 
 - Added: the tests named above, including `test_an_empty_or_tiny_mask_says_so` with 0, 31 and 32
-  pixel fixtures; a `Clicks`-bearing fixture next to `photo-512.jpg`; and the collected list
-  from `node scripts/test-guard.js --write`.
+  pixel fixtures; `test_two_boxes_and_a_stray_click_give_three_objects_in_order`;
+  `test_when_empty_names_a_single_input_with_lists_and_every_output_is_a_collection`;
+  `test_a_download_is_checked_against_the_drive_as_a_whole_before_any_file_starts`;
+  `test_a_download_that_will_not_fit_says_what_it_needs_what_is_free_and_where`; a
+  `Clicks`-bearing fixture next to `photo-512.jpg`; and the collected list from
+  `node scripts/test-guard.js --write`.
 - Removed: none
 - Renamed: none
 
@@ -142,6 +146,25 @@ AC8 "pending hardware".
 - No video, no automatic "segment everything" mode: those are other nodes.
 - The free-space check is the existing `files.free_bytes` path, shared with 028, not a second reader.
 - Empty is 0 marked pixels; tiny is fewer than 32; 32 is not tiny: a threshold a fixture can hold.
+- Product Lead, 2026-12-08: (1) "no node.fit" holds through a generic skip: the manifest's
+  `when_empty` says an empty Clicks gives an empty output, and the scheduler skips fit, load and
+  run without naming the node; no clicks wins over the download offer. (2) AC2 reads "ends the
+  step in kind `node`". (3) The hint is checked at engine level, with no protocol change; the
+  engine's message is the final wording. (4) The offer is checked at engine level with pinned
+  sizes; the page's before-Run display is 028's. Here the post-Run `files` failure is the offer: it
+  names the size and the amount and says whether the drive has room, and Download stays. (5) All
+  four sizes are pinned; CI downloads and runs only `small`. (6) Status is "in progress (PR #N)"
+  until AC8 lands.
+- Points and boxes are numbered apart, each from 1. A click is a pixel (x = width is off the
+  photo); a box corner is an edge and may lie on it. The first box that holds a click takes it.
+- The empty step's record keeps the hint (`hint`, `empty`); `node.done` is unchanged.
+- The space check covers a whole download job before its first file: all it has left to fetch,
+  a partial counting what it lacks; exactly the free space fits. `files.space_short` words it, for
+  028 too.
+- `iopath` is a stand-in (used only to read a pretrained trunk when training); antlr4 4.9.3, an
+  sdist only, is a pinned source kept out of the lock: the install compiles nothing.
+- `run_on_cpu.py`'s thresholds, from SAM 2.1 small's CPU run (28 % and 57 % covered, 0 % outside):
+  20 % covered and 10 % outside, leaving room for another size.
 
 ## Out of scope
 

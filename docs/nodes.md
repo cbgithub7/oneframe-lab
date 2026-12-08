@@ -75,6 +75,12 @@ with that runtime's interpreter where it is installed ([runtimes.md](runtimes.md
 - **run.entry** names the function each run calls, `file.py:function` in the node's folder.
   **run.load**, optional and in the same form, names one called once before it, to load the model
   (below).
+- **when_empty**, optional: `{"input": "clicks", "hint": "No clicks yet, ..."}` says that when this
+  input holds nothing (every list of its JSON shape empty), the node has nothing to do. The step
+  then ends `done` with every output an empty collection, and its record keeps the hint; nothing is
+  fitted, loaded, downloaded or run, so a missing runtime or file is never asked for. The input
+  must be single, required and of a type whose shape has lists; every output must be a collection
+  ([spec 025](../specs/025-segment-from-clicks/spec.md)).
 - **devices** lists where the node runs, in the order it prefers: `cuda` (an NVIDIA card) and
   `cpu`, the only devices of v1's platforms (`oneframe/node/devices.py`, which node code may import
   too); the processor alone when left out.
@@ -114,8 +120,13 @@ fetch it and what its bytes must be ([spec 003](../specs/003-model-store/spec.md
   Before the node's process starts, after the fit and the runtime check, every one must be present
   (downloaded, checked, and unchanged since); otherwise the node fails with kind `files`, naming
   them, the bytes left to fetch and a checkpoint that is downloaded, and `next` gives the
-  `npm run models:download` command. A cached result needs no files. The fit never changes to a
-  checkpoint that is not downloaded (`node.fit` says so), and never to one just because it is.
+  `npm run models:download` command; its message ends saying whether the store's drive has room for
+  them. A cached result needs no files. The fit never changes to a checkpoint that is not downloaded
+  (`node.fit` says so), and never to one just because it is.
+- **Space.** A download is checked against the store's drive before its first file starts: all it
+  has left to fetch together (a partial counts what it lacks). One that will not fit fails every
+  file, `no_space`, writing nothing, in the words of `files.space_short`: the size it needs, the
+  space free, the folder, and what to do next.
 - **Write the sources, then pin.** `npm run models:pin -- <node>` resolves each commit and fills
   in the sizes, sha256s, formats and `gated`. Until then the manifest is refused, with every problem
   named at once; so is a file in a node that runs in the engine, and a `path` that cannot be a file
@@ -384,5 +395,13 @@ Put a test beside the engine tests that runs the node through the scheduler with
 model nodes, keep a CPU path, and measure the memory model on a card with `bench:fit`. CI's
 `models (cpu)` job runs every node that runs in a runtime with its real weights on the processor:
 it installs every runtime and every node's files, then `engine/tests/models/run_on_cpu.py` feeds
-each one a photo and fails a run that does not end `done`, or a depth outside 0 to 1,000 m. A node
-fed by more than an image needs its own graph there.
+each one a photo and fails a run that does not end `done`, or a depth outside 0 to 1,000 m. Its
+sources are found by the port type they bring, never by name. A node that takes `Clicks` is run
+once for each case of the photo's sidecar (`photo-512.box.json`), its clicks brought in by the node
+that brings clicks, and each mask held to the case, in order: a box's covering enough of its box
+and little outside it, a click's holding the click. A node fed by anything else needs its own
+graph there.
+
+In a test, a runtime node can run in the test's own process with its model library faked in
+`sys.modules`: give the scheduler `executors` that return `EngineExecutor()` for every node (the
+segmenter's tests in `test_model_nodes.py` do), so no runtime or real weights are needed.
