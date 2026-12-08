@@ -76,8 +76,12 @@ The order the owner decided on 2026-12-05, in work order: the
 [025](../specs/025-segment-from-clicks/spec.md) alongside
 [028](../specs/028-first-run-and-error-polish/spec.md); then
 [026](../specs/026-clicks-and-masks-page/spec.md) and [027](../specs/027-store-view/spec.md); then
-[029](../specs/029-test-hardening/spec.md). Spec 030, packaging, comes later, near a public
-release.
+[029](../specs/029-test-hardening/spec.md); then [032](../specs/032-run-ownership-tests/spec.md),
+run-ownership tests, beside 029 (approved 2026-12-08 (spec committed in
+[PR #92](https://github.com/cbgithub7/oneframe-lab/pull/92)); not started); then step 7, the node
+editor, as spec 031 "The canvas", drafting (a draft PR
+([PR #94](https://github.com/cbgithub7/oneframe-lab/pull/94)) awaiting Cody's approval); then
+step 5. Spec 030, packaging, comes later, near a public release.
 
 The [review of 2026-11-04](reviews/2026-11-04.md) changed the order with the owner (every decision
 as recommended): infrastructure and clean-up wait until first light passes on the 1070, but for
@@ -103,8 +107,9 @@ to set (below).
 | 3d | The memory model's larger-of, beside 3c: a formula that is the larger of several parts, and MoGe's working memory fitted again on photos up to 24 MP ([review of 2026-11-07](reviews/2026-11-07.md), decision 4) | [024](../specs/024-larger-of/spec.md) | decided and drafted 2026-11-12, its open question (the form in a manifest) answered as recommended; approved 2026-11-21; in progress ([PR #84](https://github.com/cbgithub7/oneframe-lab/pull/84)): tasks 1 to 3 landed, and task 4, the refit on a real card, is waiting on a local session |
 | 3b | The model store's view per runtime, in the Hugging Face layout, which TripoSR is the first to need | [027](../specs/027-store-view/spec.md) (003's view part) | not started |
 | 4 | SAM 2.1, and an object generator that needs a compiled extension (TripoSR or Hunyuan3D-2mini) | [025](../specs/025-segment-from-clicks/spec.md), [026](../specs/026-clicks-and-masks-page/spec.md) (segmentation); the object generator later | in progress ([PR #95](https://github.com/cbgithub7/oneframe-lab/pull/95)) |
+| | Run-ownership tests, beside [029](../specs/029-test-hardening/spec.md) | [032](../specs/032-run-ownership-tests/spec.md) | approved 2026-12-08 (spec committed in [PR #92](https://github.com/cbgithub7/oneframe-lab/pull/92)); not started |
+| 7 | The editor, grown from step 3's page: a canvas, variants side by side, the three.js and Spark viewer; wiring aids as the owner decides (roadmap) | 031, "The canvas" | drafting (a draft PR ([PR #94](https://github.com/cbgithub7/oneframe-lab/pull/94)) awaiting Cody's approval) |
 | 5 | Keep models loaded: a long-lived worker per runtime, sized by the load times steps 3 and 4 measure | 004 | not started |
-| 7 | The editor, grown from step 3's page: a canvas, variants side by side, the three.js and Spark viewer; wiring aids as the owner decides (roadmap) | new | not started |
 | 8 | The rest of 003 (import, a movable store, a queue, the page's part), and packaging (installer, two-tier uninstaller, signing, updates) | new; packaging is spec 030, near a public release | not started |
 
 ## Waiting on a local session
@@ -115,9 +120,10 @@ its commands (run from the repo's root), what passing looks like and where its r
 leaves this list in the PR that commits its report.
 
 1. **Spec 023: two models side by side** ([spec](../specs/023-runs-at-once/spec.md), Verification).
-   Branch: `main`, once PR #79 is merged. On the GTX 1070, from a terminal outside Claude
-   desktop's package: `npm start`; open the shipped graph, set Depth Pro to fp32 (the processor)
-   and leave MoGe-3 on the card, and press Run to here on each, the second while the first goes.
+   Branch: `lab/integration` (PR #79 merged 2026-12-08).
+   On the GTX 1070, from a terminal outside Claude desktop's package: `npm start`; open the
+   shipped graph, set Depth Pro to fp32 (the processor) and leave MoGe-3 on the card, and press
+   Run to here on each, the second while the first goes.
    Passing: both end done, the second having started before the first ended, with each one's peaks
    and the free system memory before each. Report: `<date>-local.md`
    in a new `reports/` folder beside the spec.
@@ -134,8 +140,8 @@ leaves this list in the PR that commits its report.
    (AC5; if 24 MP does not fit the card, the report names the largest size that ran), and on the
    full photo no estimate at levels 0, 5 or 9 is more than 15 % above its peak (AC6). The report
    is `<date>-local.md` in a reports folder under `specs/024-larger-of/`, with the bench's reports
-   beside it, committed with the manifests. That change marks the spec done and takes this item, and the open item on
-   MoGe's peak, out of the handoff.
+   beside it, committed with the manifests. That change marks the spec done and takes this item,
+   and the open item on MoGe's peak, out of the handoff.
 3. **025 AC8 (GPU bench:fit for every size, memory model, Windows install and error-path report)**
    ([spec](../specs/025-segment-from-clicks/spec.md), Verification), next to 024's task 4. Branch:
    `spec/025-segment-from-clicks` ([PR #95](https://github.com/cbgithub7/oneframe-lab/pull/95)).
