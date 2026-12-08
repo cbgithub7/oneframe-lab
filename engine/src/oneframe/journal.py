@@ -68,8 +68,6 @@ def prune(folder: Path, keep: int, max_bytes: int, pattern: str = "*") -> list[P
         files = [p for p in folder.glob(pattern) if p.is_file()]
     except OSError:
         return []
-    with _OPEN_LOCK:
-        open_now = set(_OPEN)
     rows = []
     for path in files:
         with contextlib.suppress(OSError):
@@ -80,13 +78,19 @@ def prune(folder: Path, keep: int, max_bytes: int, pattern: str = "*") -> list[P
     total = 0
     for index, (_mtime, _name, path, size) in enumerate(rows):
         total += size
-        if index == 0 or (index < keep and total <= max_bytes) or path in open_now:
+        if index == 0 or (index < keep and total <= max_bytes):
             continue
-        try:
-            path.unlink()
-            gone.append(path)
-        except OSError as exc:  # held open on Windows; the next prune tries again
-            LOGGER.warning("could not prune %s: %s", path, exc)
+        # Looked at and deleted under the lock `writing` takes, so a file listed as open after this
+        # prune began (a step log reused by an attempt's retry) is never deleted.
+        with _OPEN_LOCK:
+            if path in _OPEN:
+                continue
+            try:
+                path.unlink()
+            except OSError as exc:  # held open on Windows; the next prune tries again
+                LOGGER.warning("could not prune %s: %s", path, exc)
+                continue
+        gone.append(path)
     return gone
 
 

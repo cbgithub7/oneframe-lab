@@ -380,3 +380,32 @@ def test_a_journal_or_step_log_is_never_pruned_as_it_opens_or_closes(
     for path in (going.path, folder / "run-long-n.log"):
         os.utime(path, (1, 1))
         assert path in prune(folder, 1, 10**9, f"*{path.suffix}"), "once closed, it is pruned like any other"
+
+
+def test_a_file_listed_open_after_a_prune_began_is_not_pruned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step log reused by an attempt's retry (`<run>-<step>.log`) is listed as open by `writing`
+    while another run's prune is already going through the folder: that prune leaves it, since it
+    looks at the list again as it deletes (spec 023's fix-up, round 2)."""
+    folder = tmp_path / "steps"
+    folder.mkdir()
+    reused = folder / "run-n.log"
+    reused.write_text("the first attempt\n", encoding="utf-8")
+    os.utime(reused, (1, 1))  # the oldest: the first a prune takes
+    (folder / "newer.log").write_text("x\n", encoding="utf-8")
+    stat = Path.stat
+
+    def looked_at(self: Path, *args: Any, **kw: Any) -> Any:
+        found = stat(self, *args, **kw)
+        if self == reused:
+            journal.writing(reused)  # the retry lists it, between the prune's look and its delete
+        return found
+
+    monkeypatch.setattr(Path, "stat", looked_at)
+    try:
+        gone = prune(folder, 1, 10**9, "*.log")
+    finally:
+        monkeypatch.undo()
+        journal.written(reused)
+    assert reused not in gone and reused.is_file(), "a file listed open is never pruned"
