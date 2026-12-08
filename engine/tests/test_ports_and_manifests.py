@@ -220,6 +220,47 @@ def test_a_json_param_needs_a_type_with_a_shape(tmp_path: Path) -> None:
         assert problem in info.value.problems[0], (row, info.value.problems)
 
 
+def test_when_empty_names_a_single_input_with_lists_and_every_output_is_a_collection(tmp_path: Path) -> None:
+    """Spec 025: a node may say that one input holding nothing leaves it nothing to do, and the
+    hint the step says then. The input is single, required, of a type whose shape has lists; every
+    output is a collection, as the empty step gives them all empty. An empty value is one whose
+    lists are all empty."""
+    (tmp_path / "node.py").write_text("def run(ctx): pass\n", encoding="utf-8")
+    hint = "No clicks yet, so nothing was segmented."
+    base = {"inputs": {"image": "Image", "clicks": "Clicks"}, "outputs": {"masks": "Mask*"}}
+    good = parse(_manifest(**base, when_empty={"input": "clicks", "hint": hint}), tmp_path)
+    assert (good.when_empty.input, good.when_empty.hint) == ("clicks", hint)  # type: ignore[union-attr]
+    assert parse(_manifest(**base), tmp_path).when_empty is None
+    for over, problem in (
+        ({"when_empty": "clicks"}, "when_empty should be an object"),
+        ({"when_empty": {"input": "clicks", "hint": " "}}, "when_empty.hint should be the sentence"),
+        ({"when_empty": {"input": "taps", "hint": hint}}, "when_empty.input 'taps' is not one of"),
+        ({"when_empty": {"input": "image", "hint": hint}}, "whose shape has no lists to be empty"),
+        (
+            {
+                "inputs": {"clicks": {"type": "Clicks", "optional": True}},
+                "when_empty": {"input": "clicks", "hint": hint},
+            },
+            "should be a single input that is not optional",
+        ),
+        (
+            {"outputs": {"masks": "Mask*", "count": "Text"}, "when_empty": {"input": "clicks", "hint": hint}},
+            "outputs.count is not one",
+        ),
+    ):
+        with pytest.raises(ManifestError) as info:
+            parse(_manifest(**{**base, **over}), tmp_path)
+        assert any(problem in p for p in info.value.problems), (over, info.value.problems)
+    assert ports.lists_of("Clicks") == ("points", "boxes") and ports.lists_of("Image") == ()
+    assert ports.is_empty("Clicks", CLICKS | {"points": [], "boxes": []})
+    assert not ports.is_empty(
+        "Clicks", CLICKS | {"points": [{"x": 1, "y": 1, "positive": True}], "boxes": []}
+    )
+    assert not ports.is_empty(
+        "Clicks", CLICKS | {"points": [], "boxes": [{"x0": 0, "y0": 0, "x1": 1, "y1": 1}]}
+    )
+
+
 def test_manifest_entry_must_exist_and_stay_inside_the_folder(tmp_path: Path) -> None:
     with pytest.raises(ManifestError, match=r"not in"):
         parse(_manifest(), tmp_path)

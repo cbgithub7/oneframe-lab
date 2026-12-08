@@ -107,6 +107,11 @@ In `runtime.json`, `builds` lists them fastest first, each with what it needs:
   a clone where the host itself is out of reach: `git archive --format=tar
   --prefix=<repo>-<commit>/ <commit> | gzip -n | sha256sum` gives the bytes it serves (checked on
   spec 005's three sources against downloads, 2026-11-05).
+  A pure-Python package an index has only as source (an sdist, which uv would build at install) is
+  kept out of the lock with `[tool.uv] exclude-dependencies` and pinned here instead, its archive on
+  the index's file host (the `sam2` runtime's `antlr4-python3-runtime`, which omegaconf needs); one
+  that upstream imports but the nodes never use is a stand-in (its `iopath`). Either way the install
+  compiles nothing.
 - `env`: variables set for every node run in this runtime. It may not set what the engine sets or
   removes for every run: the hub libraries' offline flags, hub tokens and endpoints, torch's
   `weights_only` switches, what keeps a run under the data root (the library caches, the

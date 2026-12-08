@@ -9,6 +9,8 @@ import copy
 import json
 import logging
 import os
+import re
+import shutil
 import sys
 import threading
 from collections.abc import Callable
@@ -16,11 +18,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import HOLD_CODE, Events, Gates, HostRuntimes, MakeNode, hold_manifest, wait_until
+from conftest import HOLD_CODE, Events, Gates, HostRuntimes, MakeNode, call, hold_manifest, wait_until
 from fixtures import fit_node, machines
+from fixtures.hosts import Hosts
 from fixtures.store import put, sha, url_file
 
-from oneframe import bench_fit
+from oneframe import BUILTIN_NODES_DIR, bench_fit
 from oneframe.cache import Cache
 from oneframe.files import write_json
 from oneframe.graph import Graph
@@ -32,6 +35,7 @@ from oneframe.registry import discover
 from oneframe.runtimes.manager import Runtimes
 from oneframe.scheduler import Scheduler, for_root
 from oneframe.scratch import Scratch
+from oneframe.server import Engine
 
 SMALL = b"small weights " * 4000
 LARGE = b"large weights " * 9000
@@ -186,6 +190,7 @@ def test_a_changed_file_reads_as_changed(
         "it was modified after it was checked",
     )
     assert failed["next"].startswith("Download again (npm run models:download -- test.reader)")
+    assert "drive" not in failed["message"], "re-checking a changed file writes nothing, so needs no space"
     blob.write_bytes(SMALL[:-10])  # truncated
     events.clear()
     scheduler(data, node_root).run(graph(), events.append)
@@ -286,6 +291,49 @@ def test_bench_fit_reads_files_too(tmp_path: Path, make_node: MakeNode, node_roo
     found = bench_fit.make_scheduler(data, discover([node_root]), manager, tmp_path / "bench-cache")
     report = bench_fit.bench_node(found, "test.reader", [{}])
     assert report["runs"][0]["status"] == "done", report["runs"][0]
+
+
+def test_a_sam2_download_is_refused_when_the_drive_is_short(
+    engine: Engine, events: Events, node_root: Path, hub: Hosts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 025, AC7: with the store's drive faked below the pinned size, SAM 2.1's download is
+    refused before a byte, with the size it needs, the space free, the drive and what to do next
+    (requirement 8's pattern), and nothing is written or asked of the hub."""
+    shutil.copytree(BUILTIN_NODES_DIR / "segment.sam2", node_root / "segment.sam2")
+    call(engine, "nodes.reload")
+    small = next(f for f in discover([node_root]).get("segment.sam2").files if f.name == "small")
+    free = 100_000_000
+    monkeypatch.setattr(Store, "free_bytes", lambda _self: free)
+
+    def download() -> dict[str, Any]:
+        job = call(engine, "models.download", node="segment.sam2")["result"]["job"]
+        ends = ("model.done", "model.failed", "model.stopped")
+        return wait_until(
+            lambda: next((e for e in list(events) if e.get("job") == job and e["event"] in ends), None),
+            "the download to end",
+        )
+
+    end = download()
+    models = Layout(engine.data).models
+    assert (end["event"], end.get("reason")) == ("model.failed", "no_space"), end
+    assert end["message"] == (
+        f"This download needs {round(small.size / 1e6)} MB, but the drive has only 100 MB free ({models})."
+    )
+    assert re.fullmatch(
+        r"This download needs [\d.]+ [GMK]B, but the drive has only [\d.]+ [GMK]B free \(.+\)\.",
+        end["message"],
+    )
+    assert end["next"] == "Free some space, or choose another folder, then try again."
+    assert [(f["name"], f["outcome"]) for f in end["files"]] == [("small", "failed")]
+    phases = [e["phase"] for e in events if e["event"] == "model.file"]
+    assert phases == ["failed"], "no file started"
+    store = Store(engine.data)
+    assert store.presence(small.sha256, small.size).status == "missing"
+    assert not store.partial(small.sha256).exists() and hub.requests() == []
+    # with exactly enough free, it is not refused for space (the test hub has no such file)
+    free = small.size
+    events.clear()
+    assert download().get("reason") != "no_space"
 
 
 def test_in_use_reads_the_lists_of_live_processes_only(tmp_path: Path) -> None:

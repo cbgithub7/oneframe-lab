@@ -9,7 +9,7 @@ import json
 import shutil
 import sys
 import threading
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 from conftest import held_elsewhere, wait_free
@@ -219,3 +219,40 @@ def test_free_space_is_read_from_the_nearest_folder_that_exists(
     (tmp_path / "made").mkdir()
     assert files.free_bytes(tmp_path / "made" / "file.part") > 0
     assert asked == [tmp_path.resolve(), (tmp_path / "made").resolve()]
+
+
+def test_a_download_that_will_not_fit_says_what_it_needs_what_is_free_and_where(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 025, requirement 8: the needed size, the free space and the drive's folder, then what
+    to do next; exactly as many bytes as are free fit. Sizes read as a person reads them, with more
+    figures only where rounding would make the two the same."""
+    where = PureWindowsPath("D:/OneFrame")
+    short = files.space_short(where, 1_300_000_000, 400_000_000)
+    assert short is not None
+    assert str(short) == (
+        "This download needs 1.3 GB, but the drive has only 400 MB free (D:\\OneFrame). "
+        "Free some space, or choose another folder, then try again."
+    )
+    assert (short.message + " " + short.next) == str(short)
+    assert files.space_short(where, 400_000_000, 400_000_000) is None
+    assert files.space_short(where, 400_000_001, 400_000_000) is not None
+    linux = files.space_short(PurePosixPath("/home/a/OneFrame"), 1_340_000_000, 1_310_000_000)
+    assert linux is not None and linux.message == (
+        "This download needs 1.34 GB, but the drive has only 1.31 GB free (/home/a/OneFrame)."
+    )
+    close = files.space_short(where, 1001, 1000)
+    assert close is not None and "needs 1.001 KB, but the drive has only 1.000 KB free" in close.message
+    same = files.space_short(where, 1_000_000_001, 1_000_000_000)
+    assert same is not None
+    assert "needs 1,000,000,001 bytes, but the drive has only 1,000,000,000 bytes free" in same.message
+    assert files.size_text(184_416_285) == "184 MB" and files.size_text(999) == "999 bytes"
+    # Rounding that would reach 1000 of a unit reads as the next unit up.
+    assert (files.size_text(999_600_000), files.size_text(999_600)) == ("1.0 GB", "1 MB")
+    up = files.space_short(where, 999_700_000, 400_000_000)
+    assert up is not None and up.message.startswith(
+        "This download needs 1.0 GB, but the drive has only 400 MB"
+    )
+    # with no figure given, the drive itself is read
+    monkeypatch.setattr(files, "free_bytes", lambda _path: 10)
+    assert files.space_short(tmp_path, 11) is not None and files.space_short(tmp_path, 10) is None

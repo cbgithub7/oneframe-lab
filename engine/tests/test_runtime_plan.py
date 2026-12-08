@@ -527,3 +527,34 @@ def test_the_torch_runtime_follows_the_owners_rule(
     lock = tomllib.loads(torch.lock_path.read_text(encoding="utf-8"))
     versions = {p["version"] for p in lock["package"] if p["name"] == "torch"}
     assert versions == {"2.14.0+cpu", "2.14.0+cu126", "2.14.0+cu130"}
+
+
+@pytest.mark.parametrize(
+    ("capability", "driver", "build"),
+    [
+        (None, None, "cpu"),
+        ("6.1", "560.94", "cu126"),  # the owner's GTX 1070
+        ("8.9", "580.88", "cu130"),
+        ("12.0", "580.88", "cu130"),
+    ],
+)
+def test_a_runtime_for_sam2_plans_for_every_machine(
+    capability: str | None, driver: str | None, build: str
+) -> None:
+    """Spec 025, AC4: SAM 2.1's runtime is planned for no card and for compute 6.1, 8.9 and 12.0,
+    on the torch family's pin and builds, and nothing it installs is compiled: every locked package
+    is a wheel, its kernel is optional, and its sources are archives pinned by sha256 that are only
+    made importable."""
+    found = discover([RUNTIMES_DIR])
+    sam2, torch = found.runtimes["sam2"], found.runtimes["torch"]
+    p = plan(sam2, _machine(capability, driver))
+    assert (p.build, p.blocked) == (build, None)
+    assert [b.name for b in sam2.builds] == [b.name for b in torch.builds]
+    assert [e.kind for e in sam2.extensions if e.kind not in ("optional", "stand-in")] == []
+    lock = tomllib.loads(sam2.lock_path.read_text(encoding="utf-8"))
+    built = [p["name"] for p in lock["package"] if "virtual" not in p["source"] and not p.get("wheels")]
+    assert built == [], "every locked package installs from a wheel"
+    versions = {p["version"] for p in lock["package"] if p["name"] == "torch"}
+    assert versions == {"2.14.0+cpu", "2.14.0+cu126", "2.14.0+cu130"}
+    sources = json.loads((sam2.lock_path.parent / "runtime.json").read_text(encoding="utf-8"))["sources"]
+    assert sources and all(len(s["sha256"]) == 64 and s["url"].startswith("https://") for s in sources)

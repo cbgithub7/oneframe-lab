@@ -127,6 +127,26 @@ def check_shape(type_name: str, value: Any, name: str, path: Path | None = None)
     return found
 
 
+def lists_of(type_name: str, path: Path | None = None) -> tuple[str, ...]:
+    """The fields of a JSON type's shape that hold lists, in the contract's order (Clicks: `points`
+    and `boxes`); none for a type without a shape (spec 025)."""
+    shape = types(path).get(type_name)
+    fields = (shape.shape or {}).get("fields") if shape is not None else None
+    if not isinstance(fields, dict):
+        return ()
+    return tuple(name for name, row in fields.items() if isinstance(row, dict) and row.get("type") == "array")
+
+
+def is_empty(type_name: str, value: Any, path: Path | None = None) -> bool:
+    """Whether a value of a JSON type holds nothing: every list its shape declares is there and
+    empty (Clicks with no points and no boxes). A type whose shape has no lists is never empty, and
+    neither is a value that does not have the shape's lists, which the node is left to refuse."""
+    names = lists_of(type_name, path)
+    if not names or not isinstance(value, dict):
+        return False
+    return all(isinstance(value.get(name), list) and not value[name] for name in names)
+
+
 def _named(raw: Any, shared: dict[str, Any], into: set[str]) -> None:
     """The shared records `raw` (a record, a field or a type) names, and those they name, into
     `into`: a name stands as a field's `type` or `of`, or in a record's `with`."""

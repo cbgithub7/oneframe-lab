@@ -175,6 +175,7 @@ def fetch_source(
             phase=phase,
             progress=progress,
             free_bytes=lambda: free_bytes(downloads),
+            space_at=downloads,
             **(transfer or {}),
         )
         replace(partial, archive)

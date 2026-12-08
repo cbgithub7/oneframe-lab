@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from conftest import Events, MakeNode, call, held_elsewhere, wait_until
 from fixtures.hosts import Hosts, Replace, Stall
-from fixtures.store import hub_file, sha, url_file
+from fixtures.store import hub_file, put, sha, url_file
 
 from oneframe.files import is_free, lock_file
 from oneframe.layout import Layout
@@ -138,6 +138,74 @@ def test_checkpoints_are_checked(engine: Engine, pinned_node: dict[str, str]) ->
     reply = call(engine, "models.download", node="test.files", checkpoints=["huge"])
     assert reply["error"]["reason"] == "bad_params" and "huge" in reply["error"]["message"]
     assert call(engine, "models.download", node="nobody")["error"]["reason"] == "bad_params"
+
+
+def test_a_download_is_checked_against_the_drive_as_a_whole_before_any_file_starts(
+    engine: Engine,
+    events: Events,
+    pinned_node: dict[str, str],
+    hub: Hosts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 025: what a download has left to fetch, all its files together, is checked against the
+    store's drive before the first starts. One byte short refuses every file, `no_space`, with
+    nothing asked of a host; exactly enough is enough; a partial counts only what it lacks."""
+    free = [len(SHARED) + len(SMALL) - 1]
+    monkeypatch.setattr(Store, "free_bytes", lambda _self: free[0])
+    end = run_job(engine, events, "models.download", node="test.files")
+    assert (end["event"], end.get("reason"), end.get("kept")) == ("model.failed", "no_space", 0), end
+    assert [f["outcome"] for f in end["files"]] == ["failed", "failed"]
+    assert hub.requests() == []
+    store = Store(engine.data)
+    partial = store.partial(sha(SMALL))
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    partial.write_bytes(SMALL[:1000])
+    free[0] = len(SHARED) + len(SMALL) - 1000  # exactly what is left
+    end = run_job(engine, events, "models.download", node="test.files")
+    assert end["event"] == "model.done", end
+    assert [f["outcome"] for f in end["files"]] == ["downloaded", "downloaded"]
+
+
+def test_the_space_check_counts_only_what_a_download_would_write(
+    engine: Engine,
+    events: Events,
+    pinned_node: dict[str, str],
+    hub: Hosts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 025's review: a file already present needs no space and stays present when the rest
+    is refused; a partial keeps its bytes, and says so; a file only re-checked (changed) needs no
+    space; and a drive that cannot be read fails each file as the store's, never the engine."""
+    store = Store(engine.data)
+    put(engine.data, SHARED)
+    partial = store.partial(sha(SMALL))
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    partial.write_bytes(SMALL[:1000])
+    free = [len(SMALL) - 1001]
+
+    def reading() -> int:
+        if free[0] < 0:
+            raise PermissionError(13, "the drive cannot be read")
+        return free[0]
+
+    monkeypatch.setattr(Store, "free_bytes", lambda _self: reading())
+    end = run_job(engine, events, "models.download", node="test.files")
+    assert (end["event"], end.get("reason"), end.get("kept")) == ("model.failed", "no_space", 1000), end
+    assert [(f["name"], f["outcome"]) for f in end["files"]] == [("config", "present"), ("small", "failed")]
+    assert [e["file"] for e in events if e["event"] == "model.file"] == ["small"]
+    # The shared file changed on disk: re-checking it writes nothing, so exactly the rest fits.
+    blob = store.blob(sha(SHARED))
+    blob.chmod(0o644)
+    info = blob.stat()
+    os.utime(blob, ns=(info.st_atime_ns, info.st_mtime_ns + 5 * 10**9))
+    assert store.presence(sha(SHARED), len(SHARED)).status == "changed"
+    free[0] = len(SMALL) - 1000
+    end = run_job(engine, events, "models.download", node="test.files")
+    assert end["event"] == "model.done", end
+    # With the drive unreadable, each file's own transfer fails it as the store's.
+    free[0] = -1
+    end = run_job(engine, events, "models.download", node="test.files", checkpoints=["large"])
+    assert (end["event"], end.get("kind")) == ("model.failed", "store"), end
 
 
 def test_a_file_that_fails_does_not_stop_the_others(
