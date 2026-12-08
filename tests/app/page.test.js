@@ -11,7 +11,7 @@ import { formModel, readControl } from "../../app/renderer/form.js";
 import { feeds, isSet, openGraph, resetParam, setParam } from "../../app/renderer/graph-model.js";
 import { readNpz } from "../../app/renderer/npz.js";
 import {
-  KINDS, REFUSALS, failureText, going, held, jobView, offerFor, refused, runView, slotText, started, starting, statusLine,
+  KINDS, REFUSALS, cleared, failureText, going, held, jobView, offerFor, refused, runView, slotText, started, starting, statusLine,
   notStartedNotice, stopLabel, stoppedPress, stopping,
 } from "../../app/renderer/run-view.js";
 import { REPO_ROOT } from "../../app/main/paths.js";
@@ -414,6 +414,88 @@ test("a run.start the answer does not name gives back the cards it took", () => 
   assert.deepEqual([state.cards.wait.outputs, state.cards.quick.outputs], [left.wait.outputs, left.quick.outputs]);
   assert.deepEqual([state.cards.photo.phase, state.owner.photo, state.owner.wait], ["waiting", "mine", "old"]);
   assert.deepEqual(state.took, {}, "nothing is kept of the stranger");
+});
+
+/** @type {import("../../app/protocol.js").Page.Value} */
+const DEPTH = { type: "Depth", facets: {}, meta: {}, trust: null, key: "k:depth" };
+
+/**
+ * A page whose run "old" left `steps` cached and ended.
+ * @param {string[]} steps
+ */
+function oldRunCached(steps) {
+  let state = runView(started(starting(), "old"), { event: "run.start", run: "old", order: steps, notes: [] });
+  for (const step of steps) state = runView(state, { event: "node.cached", run: "old", step, node: "x.y", key: "k", outputs: { depth: DEPTH } });
+  return runView(state, { event: "run.done", run: "old", outputs: {} });
+}
+
+test("a disowned run gives back only the cards it still holds", () => {
+  // Round 3, /code-review: a run.start takes the one press waiting, and its cards; its answer is
+  // late, so the next press's run.start takes one of those cards in turn. The first is disowned:
+  // the card the second holds stays the second's. Then the second is disowned too: the card goes
+  // back to the run that held it before either.
+  let state = oldRunCached(["photo", "wait"]);
+  state = starting(state);
+  const first = state.pressed;
+  state = runView(state, { event: "run.start", run: "stranger", order: ["photo", "wait"], notes: [] });
+  state = starting(state);
+  const second = state.pressed;
+  state = runView(state, { event: "run.start", run: "later", order: ["photo"], notes: [] });
+  assert.deepEqual([state.owner.photo, state.owner.wait], ["later", "stranger"]);
+  state = started(state, "mine", first);
+  assert.deepEqual([state.owner.photo, state.cards.photo.phase], ["later", "waiting"], "the newer run keeps its card");
+  assert.deepEqual([state.owner.wait, state.cards.wait.phase], ["old", "cached"]);
+  state = started(state, "yours", second);
+  assert.deepEqual([state.owner.photo, state.cards.photo.phase], ["old", "cached"], "the card goes back to the run before both");
+  assert.deepEqual(state.took, {});
+});
+
+test("a disowned run's cards are not given back to another graph", () => {
+  // Round 3, /code-review: a run.start takes the press and its cards; the person opens another
+  // graph, whose cards are new; the answer then names another run. Nothing of the first graph's
+  // cards comes back.
+  let state = starting(oldRunCached(["photo", "wait"]));
+  const press = state.pressed;
+  state = runView(state, { event: "run.start", run: "stranger", order: ["photo", "wait"], notes: [] });
+  state = cleared(state);
+  assert.deepEqual(state.took, {}, "another graph forgets what was taken from the last");
+  state = started(state, "mine", press);
+  assert.deepEqual(state.cards, {}, "no card of the graph left behind");
+  assert.deepEqual(state.owner, {});
+});
+
+test("a card given back shows what its run said while another held it", () => {
+  // Round 3, /code-review: "old" is still running "wait" when a run.start takes the press and the
+  // card. "old" finishes "wait" and itself; the answer names another run, which takes only
+  // "photo". "wait" comes back done, not running, and "old" is done.
+  let state = runView(started(starting(), "old"), { event: "run.start", run: "old", order: ["photo", "wait"], notes: [] });
+  state = runView(state, { event: "node.cached", run: "old", step: "photo", node: "x.y", key: "k", outputs: { depth: DEPTH } });
+  state = runView(state, { event: "node.start", run: "old", step: "wait", node: "x.y", where: "engine", key: "k", attempt: 1 });
+  state = starting(state);
+  const press = state.pressed;
+  state = runView(state, { event: "run.start", run: "stranger", order: ["photo", "wait"], notes: [] });
+  state = runView(state, { event: "node.done", run: "old", step: "wait", node: "x.y", key: "k", attempt: 1, seconds: 2,
+    peak_vram_mb: null, peak_reserved_mb: null, peak_ram_mb: null, made_with: {}, outputs: { depth: DEPTH } });
+  state = runView(state, { event: "run.done", run: "old", outputs: {} });
+  assert.equal(state.cards.wait.phase, "waiting", "the stranger holds the card meanwhile");
+  state = started(state, "mine", press);
+  state = runView(state, { event: "run.start", run: "mine", order: ["photo"], notes: [] });
+  assert.deepEqual([state.owner.wait, state.cards.wait.phase, state.cards.wait.seconds], ["old", "done", 2]);
+  assert.equal(state.runs.old.ended, "done");
+});
+
+test("a press refused after a run.start took it gives back what that run took", () => {
+  // Round 3, /code-review: a run.start takes the one press waiting; the press is then refused.
+  // That run was not this page's: the bar does not follow it and its cards go back.
+  let state = starting(oldRunCached(["photo", "wait"]));
+  const before = state;
+  const press = state.pressed;
+  state = runView(state, { event: "run.start", run: "stranger", order: ["photo", "wait"], notes: [] });
+  state = refused(state, before, press);
+  assert.equal(state.run, null, "the bar does not follow it");
+  assert.ok(!("stranger" in state.runs));
+  assert.deepEqual([state.owner.photo, state.cards.photo.phase, state.cards.wait.phase], ["old", "cached", "cached"]);
+  assert.deepEqual(state.took, {});
 });
 
 test("Stop before a run starts says the run was stopped, never nothing", () => {
