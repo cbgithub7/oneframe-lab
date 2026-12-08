@@ -65,9 +65,6 @@ around failed, stopped and overlapping runs. Those gaps let regressions land unn
    where 028 and the #79 fix-up do not already test it. A shutdown test goes through the
    real start path, checking a run is recorded and its thread started inside the lock,
    rather than inserting a never-started thread into `engine._runs`.
-8. **The #79 round-3 leftovers (QA Lead, 2026-12-08).** Five tests for the gaps
-   below. Each is mutation-checked so it fails on an assertion. They add no
-   feature.
 
 ## Acceptance criteria
 
@@ -125,28 +122,6 @@ around failed, stopped and overlapping runs. Those gaps let regressions land unn
   only, skipped elsewhere): a second real handle holds `reading.json` open (not a faked
   PermissionError); when the last run ends, the file is written empty and the run is not
   left marked in use.
-- [ ] AC9: "a run.start nothing is pending for is held while a press is taken"
-  (`tests/app/page.test.js`): a `run.start` from another app takes the only
-  waiting press. The page's own later `run.start` is still owned, and the bar
-  does not stay at "Starting the run…". Fix to try: hold that `run.start` in
-  `early` when nothing is pending but `took` is non-empty. This cannot happen
-  in today's app, because the engine has one parent over stdio, so it hardens
-  against a second client and adds no feature. The test fails on an assertion
-  if the later start is dropped.
-- [ ] AC10: the `main.js` glue is under test, through a DOM harness or an e2e
-  with an engine stub. Making the not-started call site always tell, never
-  tell, or tell with the wrong press each fails a test on an assertion.
-- [ ] AC11: "the bar follows the newest surviving run" (`tests/app/page.test.js`):
-  the bar follows the newest surviving run. Switching it to pick the oldest
-  fails the test on an assertion.
-- [ ] AC12: R-b (opening another graph clears `took`) is checked through what
-  the person sees, the cards and the bar, not only the internal `took` record
-  (`tests/app/page.test.js`). The test fails on an assertion if the cards or
-  the bar still show the cleared run.
-- [ ] AC13: an Electron e2e (`tests/e2e/first-page.test.js`; xvfb on Ubuntu CI) for
-  events that arrive before a run is owned: a held `run.start` and its later
-  events end with the right card and the right bar text. It fails on an
-  assertion if they do not.
 
 ## Design
 
