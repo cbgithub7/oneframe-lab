@@ -527,6 +527,13 @@ test("a press refused after a run.start took it gives back what that run took", 
   assert.ok(!("stranger" in state.runs));
   assert.deepEqual([state.owner.photo, state.cards.photo.phase, state.cards.wait.phase], ["old", "cached", "cached"]);
   assert.deepEqual(state.took, {});
+
+  // After a Stop, the run before it does not say how it ended: the press was stopped.
+  state = starting(oldRunCached(["photo"]));
+  const stopped = state;
+  state = runView(state, { event: "run.start", run: "stranger", order: ["photo"], notes: [] });
+  state = refused(stopping(state), stopped, state.pressed);
+  assert.deepEqual(statusLine(state), { state: "", text: "The run was stopped." });
 });
 
 test("Stop before a run starts says the run was stopped, never nothing", () => {

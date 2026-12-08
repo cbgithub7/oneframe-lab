@@ -174,7 +174,8 @@ const takerOf = (state, press) => Object.keys(state.seq).find((other) => state.s
 /**
  * A run this page followed that it did not start: each card it took and still holds shows again
  * what its run before shows now, held by that run; a card a newer run took from it since is the
- * newer run's to give back so; and the bar follows the newest run left.
+ * newer run's to give back so; and the bar follows the newest run left, saying how it ended
+ * unless a Stop came since.
  * @param {RunState} state @param {string} run @returns {RunState}
  */
 function disowned(state, run) {
@@ -207,7 +208,8 @@ function disowned(state, run) {
   const cards = keptEarlier(next);
   if (state.run !== run) return { ...next, cards };
   const newest = Object.keys(runs).reduce((a, b) => (seq[a] > seq[b] ? a : b), "");
-  const bar = newest ? { run: newest, ended: runs[newest].ended, failure: runs[newest].failure } : { run: null, ended: null, failure: undefined };
+  const ending = newest && state.stopping === 0 ? { ended: runs[newest].ended, failure: runs[newest].failure } : { ended: null, failure: undefined };
+  const bar = { run: newest || null, ...ending };
   return { ...next, cards, ...bar };
 }
 
