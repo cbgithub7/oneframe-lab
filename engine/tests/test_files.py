@@ -256,3 +256,21 @@ def test_a_download_that_will_not_fit_says_what_it_needs_what_is_free_and_where(
     # with no figure given, the drive itself is read
     monkeypatch.setattr(files, "free_bytes", lambda _path: 10)
     assert files.space_short(tmp_path, 11) is not None and files.space_short(tmp_path, 10) is None
+
+
+def test_a_size_is_written_one_way_exact_halves_included() -> None:
+    """Spec 028: files.size_text, which the page's sizeText follows (tests/app/page.test.js holds
+    the same list): exact halves to the even digit; "unknown" for a size nobody measured."""
+    sizes = [184_500_000, 185_500_000, 1_250_000_000, 1_350_000_000, 999_500_000, 1_323_815_904, 400_000, 100]
+    assert [files.size_text(s) for s in sizes] == [
+        "184 MB",
+        "186 MB",
+        "1.2 GB",
+        "1.4 GB",
+        "1.0 GB",
+        "1.3 GB",
+        "400 KB",
+        "100 bytes",
+    ]
+    assert files.size_text(None) == "unknown"
+    assert files.join_and(["a"]) == "a" and files.join_and(["a", "b", "c"]) == "a, b and c"

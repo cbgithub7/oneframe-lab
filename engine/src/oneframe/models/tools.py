@@ -297,23 +297,23 @@ def parser() -> cli.ToolParser:
     found = cli.ToolParser(
         "models",
         "The model store's tools: download a node's files, or pin them in its manifest.",
-        "npm run models:download -- depth.moge2",
+        "npm run models:download -- <node>",
     )
     tools = found.add_subparsers(dest="tool", required=True, metavar="TOOL", help="download or pin")
     for name, summary, example in (
         (
             "download",
             "Download a node's files into the model store, checking first that the drive has room.",
-            "npm run models:download -- segment.sam2 --checkpoint large",
+            "npm run models:download -- <node> --checkpoint <checkpoint>",
         ),
         (
             "pin",
             "Resolve a node's file sources to commits, fetch and hash each, and write them to its manifest.",
-            "npm run models:pin -- depth.moge2",
+            "npm run models:pin -- <node>",
         ),
     ):
         sub = tools.add_parser(name, help=summary, summary=summary, example=example)
-        sub.add_argument("node", help="the node whose files to " + name + " (depth.moge2, for one)")
+        sub.add_argument("node", help="the node whose files to " + name + ", by its folder in nodes/")
         cli.add_data(sub)
         cli.add_nodes(sub)
         if name == "download":

@@ -541,7 +541,9 @@ def test_install_everything_states_size_and_checks_space(
     short = graph_needs(graph(), registry, runtimes, store)["short"]
     assert short is not None
     assert re.fullmatch(
-        r"This install needs about 1(\.\d+)? MB, but the drive has only 400 KB free \(.+\)\.",
+        # The runtime and the files share the test's drive, so the one refusal counts both.
+        r"This install and download needs about 1(\.\d+)? MB, but the drive has only 400 KB free"
+        r" \(.+\)\.",
         short["message"],
     ), short
     assert short["next"] == "Free some space, or choose another folder, then try again."

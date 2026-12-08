@@ -160,6 +160,10 @@ test("test_each_dev_tool_helps_and_exits_cleanly", async () => {
     const missing = path.join(scratch, "no-such-uv");
     assert.equal(findUv({ ONEFRAME_UV: missing, PATH: "" }), null);
     assert.equal(findUv({ ONEFRAME_UV: process.execPath, PATH: "" }), process.execPath);
+    // A command's name is looked for on PATH, as the engine's find_uv starts it.
+    const node = path.basename(process.execPath, ".exe");
+    assert.equal(findUv({ ONEFRAME_UV: node, PATH: path.dirname(process.execPath) }), process.execPath);
+    assert.equal(findUv({ ONEFRAME_UV: "no-such-uv", PATH: path.dirname(process.execPath) }), null);
     assert.deepEqual(uvMissing({ ONEFRAME_UV: missing }), {
       message: `uv was not found at ${missing}, which ONEFRAME_UV names.`, next: "Install uv, or set ONEFRAME_UV to its path." });
     const badUv = spawnSync(process.execPath, ["scripts/tool.js", "oneframe.diagnose", "--data", path.join(scratch, "data")],

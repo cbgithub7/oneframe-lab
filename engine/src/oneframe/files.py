@@ -176,12 +176,23 @@ def text_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
-def free_bytes(path: Path) -> int:
-    """Free space on the drive that holds `path`, or will: that of its nearest folder that exists."""
+def nearest_existing(path: Path) -> Path:
+    """`path`, or its nearest parent that exists: what stands for a folder not yet made when its
+    drive is asked about."""
     probe = Path(path).resolve()
     while not probe.exists() and probe.parent != probe:
         probe = probe.parent
-    return shutil.disk_usage(probe).free
+    return probe
+
+
+def free_bytes(path: Path) -> int:
+    """Free space on the drive that holds `path`, or will: that of its nearest folder that exists."""
+    return shutil.disk_usage(nearest_existing(path)).free
+
+
+def same_drive(a: Path, b: Path) -> bool:
+    """Whether two folders, made or not, are on one drive, so their writes share its free space."""
+    return nearest_existing(a).stat().st_dev == nearest_existing(b).stat().st_dev
 
 
 SPACE_NEXT = "Free some space, or choose another folder, then try again."

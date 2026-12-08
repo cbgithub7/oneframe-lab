@@ -123,10 +123,10 @@ function tell(kind, text, success = false) {
  * marked aria-disabled, not disabled, so the keyboard still reaches it and its tooltip, which is
  * its description; a press of it is refused before any handler hears it.
  * @param {HTMLButtonElement} button @param {string | null} why
+ * @param {HTMLElement | null} [tip] its tooltip: by default the one in the page with its id
  */
-function available(button, why) {
+function available(button, why, tip = document.getElementById(`${button.id}-why`)) {
   button.disabled = false;
-  const tip = document.getElementById(`${button.id}-why`);
   if (why) button.setAttribute("aria-disabled", "true");
   else button.removeAttribute("aria-disabled");
   if (tip) {
@@ -143,7 +143,7 @@ function available(button, why) {
 function withTip(button, why) {
   const tip = h("span", { className: "tip", id: `${button.id}-why`, role: "tooltip" });
   const wrapped = h("span", { className: "has-tip" }, button, tip);
-  available(button, why);
+  available(button, why, tip); // this tip, not one by its id: that is the last drawing's, or none yet
   return wrapped;
 }
 
@@ -213,6 +213,8 @@ let needsAsked = 0;
 async function askNeeds() {
   const graph = state.graph;
   const mine = ++needsAsked;
+  // What the last graph needed is not this one's: no size or refusal is shown from it meanwhile.
+  state.needs = null;
   if (!graph || !state.ready) return;
   const needs = await api.request("graph.needs", { graph: forEngine(graph) }).catch(() => null);
   if (mine !== needsAsked || !needs || typeof needs !== "object" || "stopped" in needs) return;
@@ -910,7 +912,9 @@ function renderBar() {
   available(ui.fresh, state.ready ? null : "The engine is starting.");
   available(ui.save, startWhy());
   available(ui.run, runWhy());
-  for (const button of ui.cards.querySelectorAll("button.run-to")) available(/** @type {HTMLButtonElement} */ (button), startWhy());
+  for (const button of ui.cards.querySelectorAll("button.run-to")) {
+    available(/** @type {HTMLButtonElement} */ (button), startWhy(), /** @type {HTMLElement | null} */ (button.nextElementSibling));
+  }
   available(ui.stop, running ? null : "No run is going.");
   ui.stop.textContent = stopLabel(state.run);
   ui.installAll.textContent = installAllLabel(state.needs);
@@ -986,14 +990,15 @@ function onEvent(event) {
   const jobs = jobView(state.jobs, event);
   const runState = runView(state.run, event);
   if (jobs === state.jobs && runState === state.run) return;
-  const ended = Object.keys(jobs).some((key) => jobs[key].state !== "running" && state.jobs[key]?.state === "running");
+  // The installs and downloads this event ended, and how: only theirs stop "Install everything".
+  const ended = Object.keys(jobs).filter((key) => jobs[key].state !== "running" && state.jobs[key]?.state === "running");
   state.jobs = jobs;
   state.run = runState;
   if (RUN_ENDS.has(event.event)) state.notice = afterRunEnd(state.notice);
-  if (ended) {
+  if (ended.length) {
     // An install or download ended: the next "Install everything" queued starts, unless this one
     // failed or was stopped, which its card says; and what the graph needs is asked again.
-    if (Object.values(jobs).some((job) => job.state === "failed" || job.state === "stopped")) state.queue = [];
+    if (ended.some((key) => jobs[key].state === "failed" || jobs[key].state === "stopped")) state.queue = [];
     advance().catch(() => {});
     askNeeds();
   }

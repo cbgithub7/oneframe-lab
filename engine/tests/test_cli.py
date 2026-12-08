@@ -63,7 +63,7 @@ def test_each_dev_tool_helps_and_exits_cleanly(
     # An unusable data folder: a path under a file, made here, inside the test's own folder.
     blocker = tmp_path / "a-file"
     blocker.write_text("not a folder", encoding="utf-8")
-    argv = {"models": ["download", "depth.moge2"], "bench:fit": ["depth.moge2"], "bench:runtime": ["moge"]}
+    argv = {"models": ["download", "any.node"], "bench:fit": ["any.node"], "bench:runtime": ["any_runtime"]}
     code = module.main([*argv.get(name, []), "--data", str(blocker / "data")])
     out, err = capsys.readouterr()
     assert code == cli.BAD_INPUT, (name, out, err)

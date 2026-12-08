@@ -17,6 +17,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { sizeText } from "../app/renderer/words.js";
 import { startTool } from "./cli.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -141,6 +142,33 @@ export function personVariables(root) {
 }
 
 /**
+ * What the first run downloads, read from what ships rather than named here: the graph the app
+ * opens first (the first of graphs/*.json by name, as the engine lists them), and for each of its
+ * nodes with files, its title (up to any bracket, "MoGe-2") and the size of the files its default
+ * checkpoint reads, as the page writes a size.
+ * @param {string} root @returns {Array<{ name: string, size: string }>}
+ */
+export function firstRunDownloads(root) {
+  const graphs = readdirSync(path.join(root, "graphs")).filter((f) => f.endsWith(".json")).sort();
+  if (graphs.length === 0) return [];
+  const graph = JSON.parse(readFileSync(path.join(root, "graphs", graphs[0]), "utf8"));
+  const found = [];
+  for (const row of Object.values(graph.nodes ?? {})) {
+    const file = path.join(root, "nodes", String(/** @type {any} */ (row).node), "node.json");
+    if (!existsSync(file)) continue;
+    const manifest = JSON.parse(readFileSync(file, "utf8"));
+    const checkpoint = manifest.files_by ? manifest.params?.[manifest.files_by]?.default : undefined;
+    const files = (manifest.files ?? []).filter((/** @type {any} */ f) => !f.checkpoints || f.checkpoints.includes(checkpoint));
+    if (files.length === 0) continue;
+    found.push({
+      name: String(manifest.title).split(" (")[0],
+      size: sizeText(files.reduce((/** @type {number} */ sum, /** @type {any} */ f) => sum + Number(f.size), 0)),
+    });
+  }
+  return found;
+}
+
+/**
  * Why the README is not a person's first-run guide (spec 028, AC1), checked by its structure and the
  * facts it must hold, never word for word: it opens with what the app is and a screenshot, before
  * any section; states the `npm run <tool> -- <args>` rule there, once; its quick start is a
@@ -151,7 +179,7 @@ export function personVariables(root) {
  * @param {string} text the README @param {string} root @param {string[]} variables `personVariables(root)`
  * @returns {string[]}
  */
-export function readmeProblems(text, root, variables) {
+export function readmeProblems(text, root, variables, downloads = firstRunDownloads(root)) {
   const problems = [];
   const top = text.split(/^## /m)[0];
   if (!/^# \S/.test(text)) problems.push("does not open with the app's name as its title");
@@ -173,7 +201,9 @@ export function readmeProblems(text, root, variables) {
   }
   if (!blocks.some((b) => b.lang === "bash")) problems.push("its quick start has no bash form");
   const firstRun = /^## Your first run[^\n]*\n([\s\S]*?)(?=^## )/m.exec(text)?.[1] ?? "";
-  if (!/\bMoGe-2\b/.test(firstRun) || !/\b1\.3 GB\b/.test(firstRun)) problems.push("its first run does not name MoGe-2's download size (1.3 GB)");
+  for (const { name, size } of downloads) {
+    if (!firstRun.includes(name) || !firstRun.includes(size)) problems.push(`its first run does not name ${name}'s download size (${size})`);
+  }
   if (/engine:sync/.test(text)) problems.push("asks for engine:sync, which npm start does not need");
   for (const name of variables) {
     if (!text.includes(`$env:${name} = `)) problems.push(`does not give ${name}'s PowerShell form ($env:${name} = ...)`);

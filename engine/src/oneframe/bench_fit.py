@@ -430,7 +430,7 @@ def parser() -> cli.ToolParser:
     found = cli.ToolParser(
         "bench:fit",
         "Run a node at each group of settings and report its memory estimates beside the peaks measured.",
-        "npm run bench:fit -- depth.moge2 --set resolution_level=0 --set resolution_level=9",
+        "npm run bench:fit -- <node> --set <param>=<value> --set <param>=<another value>",
     )
     found.add_argument("node", help="the node to measure, or with --graph the name of its step in the graph")
     found.add_argument(

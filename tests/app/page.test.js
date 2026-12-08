@@ -17,7 +17,7 @@ import {
   KINDS, REFUSALS, RUN_ENDS, afterRunEnd, cleared, isShortcut, slowText, failureText, going, held, jobView, offerFor, refused, runView, slotText, started, starting, statusLine,
   notStartedNotice, stopLabel, stoppedPress, stopping,
 } from "../../app/renderer/run-view.js";
-import { joinAnd } from "../../app/renderer/words.js";
+import { joinAnd, sizeText } from "../../app/renderer/words.js";
 import { REPO_ROOT } from "../../app/main/paths.js";
 
 /** @typedef {import("../../app/protocol.js").Page.Manifest} Manifest */
@@ -843,4 +843,12 @@ test("test_a_runs_end_replaces_a_success_notice", () => {
   for (const notice of [refusal, broken]) assert.deepEqual(statusLine(done, afterRunEnd(notice)), notice, `${notice.text} stays`);
   assert.ok(RUN_ENDS.has("run.done") && RUN_ENDS.has("run.failed") && RUN_ENDS.has("run.stopped"));
   assert.equal(isShortcut({ key: "Enter", ctrlKey: true }), true, "a shortcut is acting");
+});
+
+test("the page writes a size as the engine does, exact halves included", () => {
+  // Spec 028: one way to write a size. These are files.size_text's answers (test_files.py holds the
+  // same list), exact halves going to the even digit as Python's format does.
+  const sizes = [184_500_000, 185_500_000, 1_250_000_000, 1_350_000_000, 999_500_000, 1_323_815_904, 400_000, 100];
+  assert.deepEqual(sizes.map(sizeText), ["184 MB", "186 MB", "1.2 GB", "1.4 GB", "1.0 GB", "1.3 GB", "400 KB", "100 bytes"]);
+  assert.equal(sizeText(null), "unknown");
 });

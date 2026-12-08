@@ -136,17 +136,20 @@ export function layout(root) {
  * @returns {string | null}
  */
 export function findUv(env = process.env, platform = process.platform) {
+  const dirs = (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean);
+  /** @param {string} file */
+  const found = (file) => [file, ...(platform === "win32" && !file.toLowerCase().endsWith(".exe") ? [`${file}.exe`] : [])]
+    .find((candidate) => existsSync(candidate)) ?? null;
   if (env.ONEFRAME_UV) {
     const named = env.ONEFRAME_UV;
-    if (existsSync(named)) return named;
-    return platform === "win32" && existsSync(`${named}.exe`) ? `${named}.exe` : null;
+    // A command's name (`uv`) is looked for on PATH, as the engine's find_uv starts it; a path, there.
+    if (!/[\\/]/.test(named)) return dirs.map((dir) => found(path.join(dir, named))).find(Boolean) ?? null;
+    return found(named);
   }
-  const exe = platform === "win32" ? "uv.exe" : "uv";
-  const dirs = (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean);
   const extra = [path.join(homedir(), ".local", "bin"), path.join(homedir(), ".cargo", "bin")];
   for (const dir of [...dirs, ...extra]) {
-    const candidate = path.join(dir, exe);
-    if (existsSync(candidate)) return candidate;
+    const candidate = found(path.join(dir, "uv"));
+    if (candidate) return candidate;
   }
   return null;
 }

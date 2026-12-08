@@ -151,7 +151,7 @@ def test_a_changed_lock_makes_a_runtime_out_of_date(
     with pytest.raises(RuntimeMissing) as caught:
         manager.python_for("tiny")
     assert caught.value.reason == "out_of_date"
-    assert "Install it again to rebuild it" in str(caught.value)
+    assert caught.value.next == "Install it again to rebuild it."  # said once, as next (spec 028)
 
     lock.write_bytes(original)
     assert manager.list()["runtimes"][0]["status"] == "installed"
@@ -309,7 +309,7 @@ def test_only_the_planned_build_is_installed(tmp_path: Path, tiny: Path, uv_exe:
     with pytest.raises(InstallRefused) as caught:
         manager.begin_install("tiny", "cu130")
     assert str(caught.value) == (
-        "This machine runs the cpu build of 'tiny'; only the planned build is installed. "
+        "This machine runs the cpu build of the Tiny test runtime; only the planned build is installed. "
         "cu130 needs an NVIDIA card, and none was found"
     )
     with pytest.raises(InstallRefused, match="no build called 'rocm'"):
@@ -409,7 +409,9 @@ def test_a_node_whose_runtime_is_not_installed_fails_with_the_reason(
     assert (result.error["kind"], result.error["reason"]) == ("runtime", "not_installed")
     [failed] = events.of("node.failed")
     assert failed["reason"] == "not_installed"
-    assert "install its cpu build first" in failed["message"]
+    # By its title, never its id; what to do said once, as next (spec 028).
+    assert failed["message"] == "The Tiny test runtime is not installed."
+    assert failed["next"] == "Install it, then run again."
 
 
 def test_a_failed_sync_keeps_what_was_installed(

@@ -249,10 +249,16 @@ def test_a_runtime_a_run_is_using_is_neither_installed_over_nor_removed(
     removing = engine.handle({"id": 2, "method": "runtimes.remove", "params": {"runtime": "tiny"}})
     installing = engine.handle({"id": 3, "method": "runtimes.install", "params": {"runtime": "tiny"}})
     assert removing is not None and installing is not None
-    assert removing["error"]["message"] == f"Run {run} is using tiny; stop it before removing the runtime."
-    assert (
-        installing["error"]["message"] == f"Run {run} is using tiny; stop it before installing the runtime."
+    # Spec 028: no run id, no runtime id, and what to do.
+    assert (removing["error"]["message"], removing["error"]["next"]) == (
+        "A run is using this runtime.",
+        "Press Stop, then remove it.",
     )
+    assert (installing["error"]["message"], installing["error"]["next"]) == (
+        "A run is using this runtime.",
+        "Press Stop, then install it.",
+    )
+    assert run not in str(removing) + str(installing)
 
     engine.handle({"id": 4, "method": "run.stop", "params": {}})
     wait_until(

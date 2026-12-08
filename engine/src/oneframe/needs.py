@@ -11,7 +11,6 @@ measures it, it is unknown, said as such, never counted as nothing.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from oneframe import files
@@ -45,7 +44,8 @@ def graph_needs(graph: Graph, registry: Registry, runtimes: Runtimes, store: Sto
                 checkpoint = str(row.params.get(manifest.files_by, manifest.default_checkpoint))
             _files(wanted, store, manifest, checkpoint, step)
     items = [item for item in wanted.values() if item["state"] != "ready"]
-    known = [item["bytes"] for item in items if item["bytes"] is not None]
+    # What a press would write: an install already going is not one it starts.
+    known = [i["bytes"] for i in items if i["bytes"] is not None and i["state"] != "installing"]
     unknown = [item["title"] for item in items if item["bytes"] is None and item["state"] != "blocked"]
     short = _short(items, runtimes, store)
     for item in items:  # each alone, for its own card's button
@@ -135,9 +135,10 @@ def _short(items: list[dict[str, Any]], runtimes: Runtimes, store: Store) -> Spa
     downloads = sum(i["bytes"] or 0 for i in items if i["kind"] == "files")
     folders = {"install": Layout(runtimes.data).runtimes, "download": store.layout.models}
     try:
-        if installs and downloads and _drive(folders["install"]) == _drive(folders["download"]):
+        if installs and downloads and files.same_drive(folders["install"], folders["download"]):
             free = files.free_bytes(folders["install"])
-            return space_short(folders["install"], installs + downloads, free, "install", about=True)
+            together = installs + downloads
+            return space_short(folders["install"], together, free, "install and download", about=True)
         for what, needed in (("install", installs), ("download", downloads)):
             short = space_short(
                 folders[what], needed, files.free_bytes(folders[what]), what, what == "install"
@@ -147,11 +148,3 @@ def _short(items: list[dict[str, Any]], runtimes: Runtimes, store: Store) -> Spa
     except OSError:
         return None
     return None
-
-
-def _drive(folder: Path) -> int:
-    """The device of the drive that holds `folder`, or will: that of its nearest folder that exists."""
-    probe = Path(folder).resolve()
-    while not probe.exists() and probe.parent != probe:
-        probe = probe.parent
-    return probe.stat().st_dev

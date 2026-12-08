@@ -18,6 +18,7 @@ import json
 import sys
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from oneframe import __version__, cli, scratch
@@ -202,9 +203,9 @@ def parser() -> cli.ToolParser:
     found = cli.ToolParser(
         "bench:runtime",
         "Install a runtime on this machine and write a report of what it did, with its time and size.",
-        "npm run bench:runtime -- moge",
+        "npm run bench:runtime -- <runtime>",
     )
-    found.add_argument("runtime", help="the runtime to install, a folder in runtimes/ (moge, for one)")
+    found.add_argument("runtime", help="the runtime to install, by its folder in runtimes/")
     cli.add_out(found)
     cli.add_data(found)
     cli.add_runtimes(found)
@@ -221,10 +222,18 @@ def _run(argv: list[str] | None) -> int:
     args = parser().parse_args(argv)
     data = cli.open_tool_root(args.data)
     manager = Runtimes(data, args.runtimes, uv=find_uv(args.uv), uv_home=args.uv_home)
-    known = {r.id for r in manager.definitions().runtimes.values()}
-    if args.runtime not in known:
-        raise cli.not_found("runtime", args.runtime, known)
-    cli.say(f"Installing {args.runtime} into {Layout(data).runtimes}; this may download several GB.")
+    found = manager.definitions()
+    if args.runtime not in found.runtimes:
+        # A definition that cannot be read says why, as models:download says a broken node.json.
+        why = next((p for path, p in found.problems.items() if Path(path).parent.name == args.runtime), None)
+        if why:
+            raise cli.BadInput(
+                f"The runtime {args.runtime!r} cannot be read: {'; '.join(why)}. "
+                "Fix its runtime.json, then try again."
+            )
+        raise cli.not_found("runtime", args.runtime, found.runtimes)
+    named = manager.named(args.runtime, "the")
+    cli.say(f"Installing {named} into {Layout(data).runtimes}; this may download several GB.")
     with scratch.for_tool(Layout(data)):  # its temporary files, and uv's, stay under the root
         record = bench(manager, args.runtime)
     out = args.out or Layout(data).reports / f"runtime-{args.runtime}-{record['date'][:10]}.md"
@@ -233,11 +242,17 @@ def _run(argv: list[str] | None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render(record), encoding="utf-8")
     install = record.get("install") or {}
-    if install.get("ok"):
-        cli.say(f"Installed ({size_text(install.get('size_bytes'))}). The report is at {out}")
-    else:
+    probe = record.get("probe") or {}
+    if not install.get("ok"):
         cli.say(f"The install did not finish: {install.get('message')} The report is at {out}")
-    return cli.DONE if install.get("ok") and (record.get("probe") or {}).get("ran") else cli.FAILED
+    elif not probe.get("ran"):
+        cli.say(
+            f"Installed ({size_text(install.get('size_bytes'))}), but the probe did not run: "
+            f"{probe.get('why') or 'no reason was given'}. The report is at {out}"
+        )
+    else:
+        cli.say(f"Installed ({size_text(install.get('size_bytes'))}). The report is at {out}")
+    return cli.DONE if install.get("ok") and probe.get("ran") else cli.FAILED
 
 
 if __name__ == "__main__":
