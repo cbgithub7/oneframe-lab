@@ -1,8 +1,7 @@
 # 025: Segment from clicks: SAM 2.1
 
-Status: draft
-Owner approval: 2026-12-05, with 025 to 027 as one decision (first draft); this revision
-folds the UX Reviewer's 2026-12-05 wording and criteria, and awaits re-approval
+Status: approved
+Owner approval: 2026-12-05, with 025 to 027 as one decision (first draft); re-approved by Cody 2026-12-08 as revised (folds the UX Reviewer's 2026-12-05 wording and criteria)
 
 The first of two specs for handoff step 4's first half (segmentation);
 [026](../026-clicks-and-masks-page/spec.md) puts it on the page. It gives the first consumer to
