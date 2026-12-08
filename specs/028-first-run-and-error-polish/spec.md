@@ -1,6 +1,6 @@
 # 028: First-run and error polish
 
-Status: approved
+Status: in progress (PR #NNN)
 Owner approval: 2026-12-05, to run alongside 025; this revision folds the UX Reviewer's
 2026-12-05 wording into the approved criteria; the UX Reviewer's two #79 follow-ups
 (a run's end and the bar; card wording) are added as requirement 8 and in requirement 3
@@ -176,7 +176,8 @@ AC7 in the same PR (`npm audit`). AC6 a local session with `/local-session`, rep
 - The engine's tools share `oneframe/cli.py` and the Node scripts `scripts/cli.js` (help, exit
   codes, endings); one per language, since a Node script cannot import the Python one.
 - An `ONEFRAME_UV` naming no file finds no uv (`paths.findUv`), and PATH is not tried behind
-  the person's back; `uvMissing` words it for the app and `tool.js` alike.
+  the person's back; a bare name in it (`uv`) is looked up on PATH, as the engine starts it;
+  `uvMissing` words it for the app and `tool.js` alike.
 - `models:pin` prints no JSON; its tests read the pin.done event from the journal it writes.
 - A new engine method, `graph.needs` (`oneframe/needs.py`), answers what a graph lacks, sizes and
   the space refusal, alone and together: the engine knows each step's files and runtime build.
@@ -192,6 +193,11 @@ AC7 in the same PR (`npm audit`). AC6 a local session with `/local-session`, rep
   with Ctrl, Alt or the system key, or Escape.
 - Runtime failures name the runtime by its title and say what to do once, as `next`; several
   runs using a runtime read "2 runs are using this runtime.".
+- The page rounds an exact half to even, as Python's format does, so a size reads the same in
+  the page and the engine; a runtime and files on one drive are refused once, together
+  ("install and download"), and an install already going is not counted again.
+- The tools' help examples say `<node>` and `<runtime>`, and the docs check reads the first
+  run's model and size from the first graph, so nothing outside a node's folder names a model.
 - "Install everything" starts the runtimes, then the files, one at a time, and stops at a failure.
 - Tasks 3 to 6 landed as two commits, the engine's and the page's: `main.js` holds all four.
 

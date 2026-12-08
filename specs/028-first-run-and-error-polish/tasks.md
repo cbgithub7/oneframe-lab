@@ -23,5 +23,5 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
 - [x] 6. **The bar when a run ends** (after #79 merges): a run's end line replaces a success
   notice such as "Saved as …"; refusals and the broken-graph warning stay until the person
   acts; `acted()` counts keyboard shortcuts. AC8.
-- [ ] 7. **Docs, audit and the end.** `npm audit` for `cross-spawn`; the handoff; the full
+- [x] 7. **Docs, audit and the end.** `npm audit` for `cross-spawn`; the handoff; the full
   checks; `/code-review`. AC7. AC6 waits on a Windows local session.
