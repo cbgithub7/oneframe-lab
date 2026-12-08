@@ -31,7 +31,7 @@ from typing import Any
 
 from oneframe import protocol
 from oneframe.errors import Failure, Stopped
-from oneframe.files import FileLock, lock_file, sha256_file
+from oneframe.files import FileLock, SpaceShort, lock_file, sha256_file, space_short
 from oneframe.journal import end_when_free, engine_crash
 from oneframe.manifest import Manifest
 from oneframe.models.schema import FileSpec
@@ -257,7 +257,10 @@ class Jobs:
         )
         first: dict[str, Any] | None = None
         stopped = False
-        for outcome in job.files:
+        short = self._short(job) if job.what == "download" else None
+        if short is not None:
+            first = self._refused(job, short, emit, base)
+        for outcome in job.files if first is None else ():
             if job.stop.is_set():
                 stopped = True
                 break
@@ -310,6 +313,30 @@ class Jobs:
             dropped = [f.sha256 for f in job.files if f.outcome == "dropped"]
             return protocol.event("model.done", **base, files=files, dropped=dropped)
         return protocol.event("model.done", **base, files=files)
+
+    def _short(self, job: Job) -> SpaceShort | None:
+        """Whether everything this download has left to fetch fits on the store's drive, before any
+        file starts (spec 025): a file already present needs nothing, a partial only what it lacks."""
+        state = self.store.state()
+        left = 0
+        for spec in job.specs.values():
+            found = self.store.presence(spec.sha256, spec.size, state)
+            if found.status != "present":
+                left += spec.size - (found.have if found.status == "partial" else 0)
+        return space_short(self.store.layout.models, left, self.store.free_bytes()) if left else None
+
+    def _refused(self, job: Job, short: SpaceShort, emit: Emit, base: dict[str, Any]) -> dict[str, Any]:
+        """Every file of a download that will not fit fails, `no_space`, and none starts."""
+        failed = DownloadFailed(short.message, "no_space", 0, short.next).to_json(kept=0)
+        for outcome in job.files:
+            outcome.outcome, outcome.failure = "failed", failed
+            emit(
+                protocol.event(
+                    "model.file",
+                    **{**base, "file": outcome.name, "sha256": outcome.sha256, "phase": "failed", **failed},
+                )
+            )
+        return failed
 
     def _phase(self, job: Job, outcome: Outcome, emit: Emit, phase: str, **detail: Any) -> None:
         emit(
@@ -367,6 +394,7 @@ class Jobs:
             phase=lambda name, detail: self._phase(job, outcome, emit, name, **detail),
             progress=self._progress(job, outcome, emit),
             free_bytes=self.store.free_bytes,
+            space_at=self.store.layout.models,
             **self.transfer,
         )
         transfer.run()

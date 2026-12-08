@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from oneframe.errors import Failure
-from oneframe.files import is_free, lock_file, write_json
+from oneframe.files import is_free, lock_file, size_text, space_short, write_json
 from oneframe.layout import Layout
 from oneframe.manifest import Manifest
 from oneframe.memory.fit import Checkpoints
@@ -163,6 +163,8 @@ def check_files(store: Store | None, manifest: Manifest, values: Mapping[str, An
     message = f"{manifest.id}{at} reads files that are not ready: {described}."
     if present is not None:
         message += f" Its {manifest.files_by} {present} is downloaded."
+    if store is not None and reason != "downloading":
+        message += _space(store, left)
     command = f"npm run models:download -- {manifest.id}"
     if checkpoint is not None and checkpoint != manifest.default_checkpoint:
         command += f" --checkpoint {checkpoint}"
@@ -173,6 +175,18 @@ def check_files(store: Store | None, manifest: Manifest, values: Mapping[str, An
     if state in ("newer", "unreadable"):
         nexts["changed"] = "Use the newer version of the app, or another data root."
     raise FilesMissing(message, reason, nexts.get(reason, command), rows, left, present)
+
+
+def _space(store: Store, left: int) -> str:
+    """Whether what a run lacks would fit on the store's drive, as the free-space check before a
+    download says it (spec 025), so the failure that offers the download says so first; nothing
+    when the drive cannot be read."""
+    try:
+        free = store.free_bytes()
+    except OSError:
+        return ""
+    short = space_short(store.layout.models, left, free)
+    return f" {short}" if short is not None else f" The drive has room for it ({size_text(free)} free)."
 
 
 @contextlib.contextmanager

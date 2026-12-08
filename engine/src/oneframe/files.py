@@ -15,8 +15,9 @@ processes each hold a lock on a different file of the same name).
 
 `sha256_file` is the one loop that hashes a file, whatever the hash is for (a cache key, a check
 of a stored file, a download resuming its partial), so no recorded hash depends on which caller
-read the bytes. `replace` is the one move into place, of a file or a folder, and `free_bytes` the
-one reading of a drive's free space.
+read the bytes. `replace` is the one move into place, of a file or a folder, `free_bytes` the
+one reading of a drive's free space, and `space_short` the one check that a download fits in it,
+with the sentence a person reads when it does not.
 """
 
 from __future__ import annotations
@@ -35,7 +36,8 @@ import time
 import uuid
 import weakref
 from collections.abc import Callable
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePath
 from typing import Any
 
 from oneframe.errors import Stopped
@@ -180,6 +182,61 @@ def free_bytes(path: Path) -> int:
     while not probe.exists() and probe.parent != probe:
         probe = probe.parent
     return shutil.disk_usage(probe).free
+
+
+SPACE_NEXT = "Free some space, or choose another folder, then try again."
+_UNITS = ((10**9, "GB", 1), (10**6, "MB", 0), (10**3, "KB", 0))
+
+
+@dataclass(frozen=True)
+class SpaceShort:
+    """A download that will not fit on its drive, as a person reads it: the size it needs, the
+    space free, the folder whose drive it is, and what to do next (spec 025; 028's installs too).
+    `message` and `next` are a failure's two parts, and `str()` is both, as the page shows them."""
+
+    needed: int
+    free: int
+    where: PurePath
+    next: str = SPACE_NEXT
+
+    @property
+    def message(self) -> str:
+        need, free = _sizes(self.needed, self.free)
+        return f"This download needs {need}, but the drive has only {free} free ({self.where})."
+
+    def __str__(self) -> str:
+        return f"{self.message} {self.next}"
+
+
+def space_short(where: PurePath, needed: int, free: int | None = None) -> SpaceShort | None:
+    """Whether `needed` more bytes fit on the drive that holds the folder `where` (exactly as many
+    as are free fit): None when they do, else what is short. The one check of a download's space
+    before its first byte. `free`: the figure to use instead of reading the drive with `free_bytes`
+    (a test's, or one the caller already read)."""
+    have = free_bytes(Path(where)) if free is None else free
+    return None if needed <= have else SpaceShort(needed, have, where)
+
+
+def size_text(size: int) -> str:
+    """A size in bytes as a person reads it: "1.3 GB", "400 MB"."""
+    return _size(size, None)
+
+
+def _size(size: int, decimals: int | None) -> str:
+    for scale, unit, default in _UNITS:
+        if size >= scale:
+            return f"{size / scale:.{default if decimals is None else decimals}f} {unit}"
+    return f"{size} bytes"
+
+
+def _sizes(needed: int, free: int) -> tuple[str, str]:
+    """Both sizes, rounded as a person reads them ("1.3 GB", "400 MB"), with more figures where
+    rounding would make them read the same, and in bytes where nothing else tells them apart."""
+    for decimals in (None, 1, 2, 3):
+        shown = _size(needed, decimals), _size(free, decimals)
+        if shown[0] != shown[1]:
+            return shown
+    return f"{needed:,} bytes", f"{free:,} bytes"
 
 
 def _clear_readonly(func: Callable[..., Any], path: str, _exc: BaseException) -> None:
