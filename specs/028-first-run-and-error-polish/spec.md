@@ -1,6 +1,6 @@
 # 028: First-run and error polish
 
-Status: in progress (PR #NNN)
+Status: in progress ([PR #98](https://github.com/cbgithub7/oneframe-lab/pull/98))
 Owner approval: 2026-12-05, to run alongside 025; this revision folds the UX Reviewer's
 2026-12-05 wording into the approved criteria; the UX Reviewer's two #79 follow-ups
 (a run's end and the bar; card wording) are added as requirement 8 and in requirement 3
