@@ -371,6 +371,36 @@ test("the bar says what the runs do, and Stop says what it stops", () => {
   assert.deepEqual(statusLine(state), { state: "ready", text: "The run is done." });
 });
 
+test("Stop before a run starts says the run was stopped, never nothing", () => {
+  // Spec 023's fix-up, round 2: Stop pressed while a press's run has not started (its graph.run
+  // still queued, then taken off the engine's queue, which the page sees as a refused press): the
+  // bar says "Stopping…", then that the run, or the runs, were stopped; never "Starting the run…",
+  // "The run was not started.", nothing, or an earlier run's ending.
+  const ended = runView(runView(started(starting(), "old"), { event: "run.start", run: "old", order: ["one"], notes: [] }),
+    { event: "run.done", run: "old", outputs: {} });
+  assert.equal(statusLine(ended)?.text, "The run is done.");
+  for (const presses of [1, 2]) {
+    let state = ended;
+    for (let n = 0; n < presses; n += 1) state = starting(state);
+    const before = state;
+    state = stopping(state);
+    assert.deepEqual(statusLine(state), { state: "running", text: "Stopping…" });
+    for (let n = 0; n < presses; n += 1) {
+      state = refused(state, before);
+      assert.notEqual(statusLine(state)?.text ?? "", "", "the bar is never blank");
+    }
+    const words = presses > 1 ? "The runs were stopped." : "The run was stopped.";
+    assert.deepEqual(statusLine(state), { state: "", text: words }, `${presses} press(es) stopped before their run.start`);
+  }
+
+  // Answered, but stopped before its run.start: the run says run.start, then run.stopped.
+  let state = stopping(started(starting(ended), "late"));
+  assert.equal(statusLine(state)?.text, "Stopping…");
+  state = runView(state, { event: "run.start", run: "late", order: ["one"], notes: [] });
+  state = runView(state, { event: "run.stopped", run: "late", step: "one" });
+  assert.deepEqual(statusLine(state), { state: "", text: "The run was stopped." });
+});
+
 test("a refusal stays in the bar until the person acts", () => {
   // Every refusal the bar can show: the page's own, and the engine's (a ninth run's, a bad graph's,
   // any request's). Whatever the runs do meanwhile (another run starting, its steps, its ending, a

@@ -153,11 +153,14 @@ export function started(state, run, press = state.presses[0]) {
 }
 
 /**
- * Stop was pressed: it stops every run this page started, and those about to start.
+ * Stop was pressed: it stops every run this page started, and those about to start. The newest
+ * run's ending, if it had one, is no longer what the bar says: a run that ends from now on says
+ * its own, and a press that never starts is one the Stop stopped. With nothing going, nothing changes.
  * @param {RunState} state @returns {RunState}
  */
 export function stopping(state) {
-  return { ...state, stopping: live(state) + state.pending + state.expected.length };
+  if (!going(state)) return state; // nothing to stop: Stop is not offered then
+  return { ...state, stopping: live(state) + state.pending + state.expected.length, ended: null, failure: undefined };
 }
 
 /** How many runs this page started are going. @param {RunState} state */
@@ -190,8 +193,11 @@ export function statusLine(state, notice = null) {
   if (runs > 1) return { state: "running", text: `${runs} runs are going…` };
   if (runs === 1) return { state: "running", text: "Running…" };
   if (state.ended === "done") return { state: "ready", text: "The run is done." };
-  if (state.ended === "stopped") return { state: "", text: state.stopping > 1 ? "The runs were stopped." : "The run was stopped." };
   if (state.ended === "failed") return { state: "failed", text: `The run ended with a failure: ${failureText(state.failure)}` };
+  // Stopped: the newest run, or, after a Stop, every press, even one whose run never started.
+  if (state.ended === "stopped" || state.stopping > 0) {
+    return { state: "", text: state.stopping > 1 ? "The runs were stopped." : "The run was stopped." };
+  }
   return null;
 }
 
