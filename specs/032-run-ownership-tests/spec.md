@@ -1,7 +1,7 @@
 # 032: Run ownership tests
 
-Status: draft
-Owner approval: awaits the owner's approval
+Status: approved
+Owner approval: 2026-12-08, approved by Cody once the draft PR was up
 
 A test-only spec for five gaps the QA Lead and the Tech Lead left on PR #79
 (2026-12-08). It adds no product feature. The second-client case cannot happen
@@ -96,4 +96,4 @@ No paid service.
 
 ## Open questions
 
-None. This draft awaits the owner's approval.
+None.
