@@ -139,17 +139,38 @@ export function starting(state = idle()) {
 /**
  * The engine answered press `press` (the oldest unanswered, unless named) with its run's id: the
  * run's place is that press's, whichever of the answer and the run.start comes first. A run.start
- * held until now, and the events after it, are applied now.
+ * held until now, and the events after it, are applied now. A run whose run.start took this press
+ * as the only one waiting, but which the answer does not name, was not this page's: it is no
+ * longer followed.
  * @param {RunState} state @param {string} run @param {number} [press] @returns {RunState}
  */
 export function started(state, run, press = state.presses[0]) {
-  if (run in state.runs || !state.presses.includes(press)) return state; // its run.start came first, and took its place
+  if (run in state.runs) return state; // its run.start came first, and took its place
+  if (!state.presses.includes(press)) {
+    const taker = Object.keys(state.seq).find((other) => state.seq[other] === press);
+    if (taker === undefined) return state; // not a press waiting for an answer
+    state = disowned(state, taker);
+  }
   const held = state.early[run];
   const answered = unanswered({ ...state, seq: { ...state.seq, [run]: press } }, state.presses.filter((p) => p !== press));
   const { [run]: _held, ...early } = answered.early;
   let next = { ...answered, early, expected: [...state.expected, run] };
   for (const event of held ?? []) next = runView(next, event);
   return next;
+}
+
+/**
+ * A run this page followed that it did not start: its cards no longer follow it, and the bar
+ * forgets it.
+ * @param {RunState} state @param {string} run @returns {RunState}
+ */
+function disowned(state, run) {
+  const { [run]: _run, ...runs } = state.runs;
+  const { [run]: _seq, ...seq } = state.seq;
+  const owner = Object.fromEntries(Object.entries(state.owner).filter(([, other]) => other !== run));
+  const next = { ...state, runs, seq, owner, expected: state.expected.filter((other) => other !== run) };
+  const bar = state.run === run ? { run: null, ended: /** @type {Ended} */ (null), failure: undefined } : {};
+  return { ...next, cards: keptEarlier(next), ...bar };
 }
 
 /**

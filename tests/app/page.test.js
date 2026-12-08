@@ -371,6 +371,25 @@ test("the bar says what the runs do, and Stop says what it stops", () => {
   assert.deepEqual(statusLine(state), { state: "ready", text: "The run is done." });
 });
 
+test("a run.start the answer does not name is not followed", () => {
+  // /code-review, round 2: one press waits, and a run.start comes from a run the page did not start
+  // (or whose press it counted as refused), so it takes the press. The press's answer names another
+  // run: that one is followed, the other no longer.
+  let state = starting();
+  const press = state.pressed;
+  state = runView(state, { event: "run.start", run: "stranger", order: ["one"], notes: [] });
+  assert.equal(state.owner.one, "stranger", "the only press waiting took it");
+  state = started(state, "mine", press);
+  assert.ok(!("stranger" in state.runs) && state.owner.one === undefined && state.run === null);
+  assert.deepEqual(state.expected, ["mine"]);
+  state = runView(state, { event: "run.start", run: "mine", order: ["one"], notes: [] });
+  assert.deepEqual([state.owner.one, state.run, state.seq.mine], ["mine", "mine", press]);
+  state = runView(state, { event: "node.failed", run: "stranger", step: "one", node: "x.y", kind: "node", message: "x", retry: false });
+  assert.equal(state.cards.one.phase, "waiting", "the stranger's events are ignored");
+  state = runView(state, { event: "run.done", run: "mine", outputs: {} });
+  assert.equal(statusLine(state)?.text, "The run is done.");
+});
+
 test("Stop before a run starts says the run was stopped, never nothing", () => {
   // Spec 023's fix-up, round 2: Stop pressed while a press's run has not started (its graph.run
   // still queued, then taken off the engine's queue, which the page sees as a refused press): the
