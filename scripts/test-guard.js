@@ -27,6 +27,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startTool } from "./cli.js";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LIST = "engine/tests/collected.txt";
 const PREFIX = "listed\t"; // engine/tests/fixtures/listing.py
@@ -335,7 +337,24 @@ export function guard({ root, baseRef, write = false, collect = collectPython })
   return { code: 0, out };
 }
 
+export const HELP = {
+  name: "node scripts/test-guard.js",
+  usage: "[--base <ref>] [--write]",
+  summary: "Check that no test was removed, skipped or emptied without a line in a spec this branch changed.",
+  example: "node scripts/test-guard.js --write",
+  /** @type {Array<[string, string]>} */
+  options: [
+    ["--base <ref>", "compare with the merge base of HEAD and this ref (default: TEST_GUARD_BASE, else origin/main)"],
+    ["--write", "rewrite engine/tests/collected.txt to the tests collected now"],
+  ],
+};
+
 function main() {
+  const started = startTool(HELP, process.argv.slice(2), ["--base"]);
+  if (started !== null) {
+    process.exitCode = started;
+    return;
+  }
   const at = process.argv.indexOf("--base");
   const baseRef = at > 0 ? process.argv[at + 1] : (process.env.TEST_GUARD_BASE ?? "origin/main");
   const { code, out } = guard({ root: ROOT, baseRef, write: process.argv.includes("--write") });

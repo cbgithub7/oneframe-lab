@@ -119,7 +119,9 @@ The checks are the ones CI runs on Windows and Linux.
 
 Every tool above answers `--help` (`npm run diagnose -- --help`, `node scripts/test-guard.js
 --help`) with what it does, an example and each argument. What they print is for a person: what
-happened and what to do next, never a stack trace. They end with one of these exit codes:
+happened and what to do next, never a stack trace. The engine's tools share `oneframe/cli.py`, the
+Node scripts `scripts/cli.js`, so a new tool gets the same help and endings by using them. They end
+with one of these exit codes:
 
 | Code | Means |
 | --- | --- |

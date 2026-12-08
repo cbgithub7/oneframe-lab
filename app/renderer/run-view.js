@@ -4,6 +4,8 @@
 // protocol (app/protocol.d.ts's Page, generated from contracts/protocol.json); nothing here names
 // a node or a runtime, and the page asks what an offer needs from the failed step's manifest.
 
+import { sizeText } from "./words.js";
+
 /** @typedef {import("../protocol.js").Page.Event} Event */
 /** @typedef {import("../protocol.js").Page.Failure} Failure */
 /** @typedef {import("../protocol.js").Page.Fit} Fit */
@@ -545,9 +547,6 @@ function viewed(state, event) {
  *   bytes?: Record<string, number> }} Job a download's `bytes` are each file's so far, by sha256
  */
 
-/** @param {number} bytes */
-const mb = (bytes) => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
-
 /**
  * The installs and downloads the page started, after one event: an install by its runtime, a
  * download by its job id.
@@ -578,7 +577,7 @@ export function jobView(jobs, event) {
       return set(`runtime:${event.runtime}`, { kind: "runtime", id: event.runtime, state: "stopped", text: event.message });
     case "model.start":
       return set(`files:${event.job}`, {
-        kind: "files", id: event.job, node: event.node, state: "running", text: `Downloading ${mb(event.bytes)}`,
+        kind: "files", id: event.job, node: event.node, state: "running", text: `Downloading ${sizeText(event.bytes)}`,
         done: 0, total: event.bytes, bytes: {},
       });
     case "model.progress": {
@@ -587,7 +586,7 @@ export function jobView(jobs, event) {
       const bytes = { ...job.bytes, [event.sha256]: event.bytes };
       return set(`files:${event.job}`, {
         kind: "files", id: event.job, bytes, done: Object.values(bytes).reduce((a, b) => a + b, 0),
-        text: `${event.file ?? "a file"}: ${mb(event.bytes)}${event.total ? ` of ${mb(event.total)}` : ""}`,
+        text: `${event.file ?? "a file"}: ${sizeText(event.bytes)}${event.total ? ` of ${sizeText(event.total)}` : ""}`,
       });
     }
     case "model.done":

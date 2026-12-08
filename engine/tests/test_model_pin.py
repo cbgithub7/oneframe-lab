@@ -72,6 +72,18 @@ def files_of(path: Path) -> dict[str, dict[str, Any]]:
     return {row["name"]: row for row in json.loads(path.read_text(encoding="utf-8"))["files"]}
 
 
+def pin_report(data: Path, node: str = "test.moge") -> dict[str, Any]:
+    """The latest pin's report, as its journal keeps it (pin.done): the tool prints it for a person
+    (spec 028), so a test reads the record."""
+    journals = sorted(
+        Layout(data).journals.glob(f"*model-pin-{node}.ndjson"), key=lambda p: p.stat().st_mtime_ns
+    )
+    lines = [
+        json.loads(line) for line in journals[-1].read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+    return next(e for e in reversed(lines) if e.get("event") == "pin.done")
+
+
 def run_pin(tmp_path: Path, node_root: Path, node: str = "test.moge") -> int:
     data = tmp_path / "data"
     data.mkdir(exist_ok=True)
@@ -108,7 +120,7 @@ def test_pinning_fills_sizes_sha256s_formats_gated_and_the_canonical_id(
         assert (row["size"], row["sha256"], row["format"]) == (len(data), sha(data), kind)
     assert (rows["apple"]["sha256"], rows["apple"]["format"]) == (sha(DEPTH), "pickle")
     assert rows["gated"]["gated"] == f"{hub.hub}/Org/Gated" and "sha256" not in rows["gated"]
-    report = json.loads(capsys.readouterr().out)
+    report = pin_report(tmp_path / "data")
     assert [(f["name"], f["reason"]) for f in report["failed"]] == [("gated", "gated")]
     store = Store(tmp_path / "data")
     assert {sha(MODEL), sha(CONFIG), sha(SAFE), sha(DEPTH)} <= set(store.stored())
@@ -146,7 +158,7 @@ def test_a_re_pin_reports_each_sha256_that_changed(
         row["revision"] = "main"  # re-pin to the newest commit
     path.write_text(json.dumps(manifest), encoding="utf-8")
     assert run_pin(tmp_path, node_root) == 0
-    report = json.loads(capsys.readouterr().out)
+    report = pin_report(tmp_path / "data")
     assert report["changed"] == [{"name": "model", "old": sha(MODEL), "new": sha(newer_model)}]
     rows = files_of(path)
     assert {row["revision"] for row in rows.values()} == {second}
@@ -163,7 +175,7 @@ def test_a_changed_value_under_the_same_pin_is_reported_and_left(
     capsys.readouterr()
     hub.add_file("/models/depth_pro.pt", DEPTH + b"replaced upstream")
     assert run_pin(tmp_path, node_root) == 0
-    report = json.loads(capsys.readouterr().out)
+    report = pin_report(tmp_path / "data")
     assert [(d["name"], d["recorded"], d["found"]) for d in report["drifted"]] == [
         ("apple", sha(DEPTH), sha(DEPTH + b"replaced upstream"))
     ]

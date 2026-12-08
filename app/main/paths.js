@@ -128,13 +128,19 @@ export function layout(root) {
 
 /**
  * Find uv: ONEFRAME_UV, then PATH. The packaged app will carry its own pinned uv; until then a
- * developer's uv is used and the engine project pins the minimum version it accepts.
+ * developer's uv is used and the engine project pins the minimum version it accepts. An
+ * ONEFRAME_UV that names no file finds nothing, rather than a path that fails to start (spec 028):
+ * the person set it, so PATH is not tried behind their back, and uvMissing says what to do.
  * @param {NodeJS.ProcessEnv} [env]
  * @param {NodeJS.Platform} [platform]
  * @returns {string | null}
  */
 export function findUv(env = process.env, platform = process.platform) {
-  if (env.ONEFRAME_UV) return env.ONEFRAME_UV;
+  if (env.ONEFRAME_UV) {
+    const named = env.ONEFRAME_UV;
+    if (existsSync(named)) return named;
+    return platform === "win32" && existsSync(`${named}.exe`) ? `${named}.exe` : null;
+  }
   const exe = platform === "win32" ? "uv.exe" : "uv";
   const dirs = (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean);
   const extra = [path.join(homedir(), ".local", "bin"), path.join(homedir(), ".cargo", "bin")];
@@ -143,6 +149,18 @@ export function findUv(env = process.env, platform = process.platform) {
     if (existsSync(candidate)) return candidate;
   }
   return null;
+}
+
+/**
+ * Why findUv found nothing, said as the `no_uv` failure says it: what happened, and what to do.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {{ message: string, next: string }}
+ */
+export function uvMissing(env = process.env) {
+  return {
+    message: env.ONEFRAME_UV ? `uv was not found at ${env.ONEFRAME_UV}, which ONEFRAME_UV names.` : "uv was not found.",
+    next: "Install uv, or set ONEFRAME_UV to its path.",
+  };
 }
 
 /**

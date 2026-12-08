@@ -17,21 +17,19 @@ runtime's own interpreter.
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import re
-import sys
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from oneframe import BUILTIN_NODES_DIR, __version__, hardware
+from oneframe import BUILTIN_NODES_DIR, __version__, cli, hardware
 from oneframe.cache import Cache, Held
 from oneframe.graph import Graph, GraphError, GraphNode, Plan, plan, reaches
 from oneframe.inputs import import_paths
-from oneframe.layout import Layout, RootRefused, open_root
+from oneframe.layout import Layout
 from oneframe.manifest import Manifest, Param, check_param
 from oneframe.memory.estimate import Target, evaluate
 from oneframe.memory.learned import LearnedStore, StoreKey
@@ -428,38 +426,44 @@ def report_path(out: Path, record: dict[str, Any]) -> Path:
 # -- the command ---------------------------------------------------------------------------------
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="bench:fit", description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("node", help="the node to measure, or with --graph the key of its step")
-    parser.add_argument(
-        "--set", action="append", nargs="+", default=[], metavar="K=V", help="one run's params"
+def parser() -> cli.ToolParser:
+    found = cli.ToolParser(
+        "bench:fit",
+        "Run a node at each group of settings and report its memory estimates beside the peaks measured.",
+        "npm run bench:fit -- depth.moge2 --set resolution_level=0 --set resolution_level=9",
     )
-    parser.add_argument(
+    found.add_argument("node", help="the node to measure, or with --graph the name of its step in the graph")
+    found.add_argument(
+        "--set",
+        action="append",
+        nargs="+",
+        default=[],
+        metavar="K=V",
+        help="the params of one run; repeat --set for another run (default: one run at the defaults)",
+    )
+    found.add_argument(
         "--graph",
         type=Path,
         default=None,
+        metavar="FILE",
         help="a graph file holding the step to measure, so it gets real inputs",
     )
-    parser.add_argument(
-        "--out", type=Path, default=None, help="a report file, or a folder for it (default: <data>/reports/)"
-    )
-    parser.add_argument("--data", type=Path, default=None, help="data root (default: the dev root)")
-    parser.add_argument(
-        "--nodes", type=Path, action="append", default=None, help="node folders (default: nodes/)"
-    )
-    parser.add_argument("--runtimes", type=Path, action="append", default=None, help="runtime definitions")
-    parser.add_argument("--uv", default=None)
-    parser.add_argument("--uv-home", type=Path, default=None)
-    args = parser.parse_args(argv)
+    cli.add_out(found)
+    cli.add_data(found)
+    cli.add_nodes(found)
+    cli.add_runtimes(found)
+    cli.add_uv(found)
+    return found
 
-    try:
-        data, warnings = open_root(args.data.resolve() if args.data else None, version=__version__)
-    except RootRefused as exc:
-        print(exc, file=sys.stderr)
-        return 1
-    data = data.resolve()
-    for warning in warnings:
-        print(warning, file=sys.stderr)
+
+def main(argv: list[str] | None = None) -> int:
+    """The tool, ended as every tool ends (oneframe/cli.py): its exit code, never a trace."""
+    return cli.run(_run, argv)
+
+
+def _run(argv: list[str] | None) -> int:
+    args = parser().parse_args(argv)
+    data = cli.open_tool_root(args.data)
     manager = Runtimes(data, args.runtimes, uv=find_uv(args.uv), uv_home=args.uv_home)
     record: dict[str, Any] = {"date": datetime.now(UTC).isoformat(timespec="seconds"), "engine": __version__}
     # The tool's temporary files, its runs' cache and their jobs, all in its folder under the root.
@@ -472,41 +476,42 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 graph = Graph.from_json(read_object(args.graph, BenchGraphError)[0])
             except (BenchGraphError, GraphError, AttributeError, KeyError, TypeError) as exc:
-                print(f"{args.graph}: not a graph the bench can read: {exc}", file=sys.stderr)
-                return 2
+                raise cli.BadInput(
+                    f"{args.graph} is not a graph the bench can read: {exc}. "
+                    "Give a graph file saved by the app."
+                ) from exc
             if args.node not in graph.nodes:
-                print(f"{args.graph} has no step called {args.node!r}.", file=sys.stderr)
-                return 2
+                raise cli.not_found("step", args.node, graph.nodes)
             node = graph.nodes[args.node].node
             try:
                 import_paths(graph, registry, Layout(data))  # a bench graph names its photo by path
             except FileNotFoundError as exc:
-                print(f"{args.graph}: {exc}", file=sys.stderr)
-                return 2
+                raise cli.BadInput(f"{args.graph}: {exc}. Point the graph at a photo that exists.") from exc
         if node not in registry.nodes:
-            print(f"No node called {node!r}.", file=sys.stderr)
-            return 2
+            raise cli.not_found("node", node, registry.nodes)
         manifest = registry.get(node)
         try:
             groups = [parse_sets(group, manifest) for group in args.set]
         except ValueError as exc:
-            print(str(exc), file=sys.stderr)
-            return 2
+            raise cli.BadInput(f"{exc}. {cli.HELP_NEXT}") from exc
         scheduler = make_scheduler(data, registry, manager, work / "cache", tmp_root=mine.folder)
         record.update(machine_of(manager, manifest))
+        cli.say(f"Measuring {manifest.title} in {max(len(groups), 1)} run(s); this may take minutes.")
         if graph is None:
             record.update(bench_node(scheduler, node, groups))
         else:
             try:
                 record.update(bench_in_graph(scheduler, graph, args.node, groups, str(args.graph)))
             except BenchGraphError as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
+                cli.say(
+                    f"{exc} The graph's other steps must run first; fix what stopped them, then try again."
+                )
+                return cli.FAILED
     path = report_path(args.out or Layout(data).reports, record)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render(record), encoding="utf-8")
-    print(path)
-    return 0
+    cli.say(f"Done. The report is at {path}")
+    return cli.DONE
 
 
 if __name__ == "__main__":

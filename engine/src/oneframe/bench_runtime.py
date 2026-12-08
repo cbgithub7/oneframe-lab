@@ -14,17 +14,16 @@ interpreter.
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 import time
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
-from oneframe import __version__, scratch
+from oneframe import __version__, cli, scratch
 from oneframe.executors import NodeError, run_probe
-from oneframe.layout import Layout, RootRefused, open_root
+from oneframe.files import size_text
+from oneframe.layout import Layout
 from oneframe.node.devices import CPU, CUDA
 from oneframe.runtimes import install as runtime_install
 from oneframe.runtimes.manager import InstallRefused, RuntimeMissing, Runtimes, find_uv
@@ -102,15 +101,10 @@ def bench(manager: Runtimes, runtime_id: str) -> dict[str, Any]:
     return record
 
 
-def _mb(size: Any) -> str:
-    """Bytes as MB, or "unknown": a report never turns a missing number into zero."""
-    return (
-        f"{size / 1e6:,.0f} MB" if isinstance(size, int | float) and not isinstance(size, bool) else "unknown"
-    )
-
-
 def _from_mb(size: Any) -> str:
-    return _mb(size * 1e6) if isinstance(size, int | float) and not isinstance(size, bool) else "unknown"
+    """A figure in MB from the machine's profile, as files.size_text writes a size: "unknown" when
+    it was not measured, never zero."""
+    return size_text(size * 1e6 if isinstance(size, int | float) and not isinstance(size, bool) else None)
 
 
 def render(record: dict[str, Any]) -> str:
@@ -165,7 +159,7 @@ def render(record: dict[str, Any]) -> str:
         out += [
             f"- Build: {install.get('build')}, Python {install.get('python')}, {install.get('uv')}",
             f"- Time: {took}",
-            f"- Size: {_mb(install.get('size_bytes'))}",
+            f"- Size: {size_text(install.get('size_bytes'))}",
             f"- Packages: {len(install.get('freeze') or [])}",
             *(f"- `{line}`" for line in torch),
         ]
@@ -204,36 +198,46 @@ def render(record: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="bench:runtime", description="Install a runtime and report what it did."
+def parser() -> cli.ToolParser:
+    found = cli.ToolParser(
+        "bench:runtime",
+        "Install a runtime on this machine and write a report of what it did, with its time and size.",
+        "npm run bench:runtime -- moge",
     )
-    parser.add_argument("runtime", help="the runtime's id, a folder in runtimes/")
-    parser.add_argument("--out", type=Path, default=None, help="the report (default: <data>/reports/)")
-    parser.add_argument("--data", type=Path, default=None, help="the data root (default: the dev root)")
-    parser.add_argument("--runtimes", type=Path, action="append", default=None, help="a folder of runtimes")
-    parser.add_argument("--uv", default=None)
-    parser.add_argument("--uv-home", type=Path, default=None)
-    args = parser.parse_args(argv)
-    try:
-        data, warnings = open_root(args.data, version=__version__)
-    except RootRefused as exc:
-        print(exc, file=sys.stderr)
-        return 1
-    for warning in warnings:
-        print(warning, file=sys.stderr)
+    found.add_argument("runtime", help="the runtime to install, a folder in runtimes/ (moge, for one)")
+    cli.add_out(found)
+    cli.add_data(found)
+    cli.add_runtimes(found)
+    cli.add_uv(found)
+    return found
+
+
+def main(argv: list[str] | None = None) -> int:
+    """The tool, ended as every tool ends (oneframe/cli.py): its exit code, never a trace."""
+    return cli.run(_run, argv)
+
+
+def _run(argv: list[str] | None) -> int:
+    args = parser().parse_args(argv)
+    data = cli.open_tool_root(args.data)
     manager = Runtimes(data, args.runtimes, uv=find_uv(args.uv), uv_home=args.uv_home)
-    try:
-        with scratch.for_tool(Layout(data)):  # its temporary files, and uv's, stay under the root
-            record = bench(manager, args.runtime)
-    except RuntimeMissing as exc:  # no such runtime: nothing to report on
-        print(exc, file=sys.stderr)
-        return 1
+    known = {r.id for r in manager.definitions().runtimes.values()}
+    if args.runtime not in known:
+        raise cli.not_found("runtime", args.runtime, known)
+    cli.say(f"Installing {args.runtime} into {Layout(data).runtimes}; this may download several GB.")
+    with scratch.for_tool(Layout(data)):  # its temporary files, and uv's, stay under the root
+        record = bench(manager, args.runtime)
     out = args.out or Layout(data).reports / f"runtime-{args.runtime}-{record['date'][:10]}.md"
+    if out.is_dir():
+        out = out / f"runtime-{args.runtime}-{record['date'][:10]}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render(record), encoding="utf-8")
-    print(f"The report is at {out}", file=sys.stderr)
-    return 0 if (record.get("install") or {}).get("ok") and (record.get("probe") or {}).get("ran") else 1
+    install = record.get("install") or {}
+    if install.get("ok"):
+        cli.say(f"Installed ({size_text(install.get('size_bytes'))}). The report is at {out}")
+    else:
+        cli.say(f"The install did not finish: {install.get('message')} The report is at {out}")
+    return cli.DONE if install.get("ok") and (record.get("probe") or {}).get("ran") else cli.FAILED
 
 
 if __name__ == "__main__":

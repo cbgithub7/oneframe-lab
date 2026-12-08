@@ -31,7 +31,7 @@ from typing import Any
 
 from oneframe import protocol
 from oneframe.errors import Failure, Stopped
-from oneframe.files import FileLock, SpaceShort, lock_file, sha256_file, space_short
+from oneframe.files import FileLock, SpaceShort, join_and, lock_file, sha256_file, space_short
 from oneframe.journal import end_when_free, engine_crash
 from oneframe.manifest import Manifest
 from oneframe.models.schema import FileSpec
@@ -163,8 +163,10 @@ class Jobs:
             choices = manifest.params[manifest.files_by].choices if manifest.files_by else ()
             unknown = [c for c in checkpoints if c not in choices]
             if unknown:
+                listed = join_and(list(choices)) if choices else "none"
                 raise Failure(
-                    f"{manifest.id} has no checkpoint {', '.join(map(repr, unknown))}.",
+                    f"{manifest.title} has no checkpoint {join_and([repr(c) for c in unknown])}. "
+                    f"Its checkpoints are: {listed}.",
                     "bad_params",
                     kind="request",
                 )

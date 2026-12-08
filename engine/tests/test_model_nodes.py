@@ -513,8 +513,10 @@ def test_no_clicks_gives_an_empty_collection(tmp_path: Path, events: Events) -> 
     assert (failed.get("reason"), failed.get("bytes_left")) == ("not_downloaded", small.size)
     assert re.fullmatch(
         re.escape(
-            "segment.sam2 at size small reads files that are not ready: small (not downloaded, "
-            f"{small.size / 1e6:.1f} MB to fetch). The drive has room for it ("
+            # By the node's title, its param's label and the choice's, in files.size_text's sizes:
+            # never the raw id or the 184.4 MB of a second formatter (spec 028).
+            "SAM 2.1 (segment from clicks), model size Small, reads files that are not ready: Small "
+            f"(not downloaded, {round(small.size / 1e6)} MB to fetch). The drive has room for it ("
         )
         + r"[\d.]+ [GMK]B free\)\.",
         failed["message"],

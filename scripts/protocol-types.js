@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CONTRACT_FILE, parseContract } from "../app/main/protocol.js";
+import { startTool } from "./cli.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const TYPES_FILE = path.join(ROOT, "app", "protocol.d.ts");
@@ -152,8 +153,23 @@ export function differences(expected, actual, most = 12) {
   return [...lines(want, "+"), ...lines(have, "-")];
 }
 
+export const HELP = {
+  name: "node scripts/protocol-types.js",
+  usage: "[--write] [--contract <file>] [--types <file>]",
+  summary: "Check that app/protocol.d.ts is what contracts/protocol.json gives, or write it.",
+  example: WRITE,
+  /** @type {Array<[string, string]>} */
+  options: [
+    ["--write", "write the types file, rather than compare it"],
+    ["--contract <file>", "the protocol contract to read (default: contracts/protocol.json)"],
+    ["--types <file>", "the types file to compare or write (default: app/protocol.d.ts)"],
+  ],
+};
+
 /** @param {string[]} argv */
 function main(argv) {
+  const started = startTool(HELP, argv, ["--contract", "--types"]);
+  if (started !== null) return started;
   const option = (/** @type {string} */ name, /** @type {string} */ fallback) => {
     const at = argv.indexOf(name);
     return at >= 0 && argv[at + 1] ? path.resolve(argv[at + 1]) : fallback;

@@ -5,7 +5,7 @@
 // graph, a model or a runtime; the models it draws from are plain modules beside it, which the
 // node tests check without a browser (tests/app/page.test.js).
 
-import { formModel, readControl } from "./form.js";
+import { choiceText, formModel, readControl } from "./form.js";
 import {
   addNode, connect, emptyGraph, feeds, forEngine, isShown, nameFile, openGraph, portsOf, removeEdge,
   removeNode, resetParam, setParam, showItem, showPane, splitRef, typeName,
@@ -428,7 +428,7 @@ function renderForm(step, manifest) {
         onchange: (/** @type {Event & { target: HTMLInputElement }} */ e) => apply(e.target.checked) });
     } else if (control.control === "select") {
       input = h("select", { id, "aria-describedby": described, onchange: (/** @type {Event & { target: HTMLSelectElement }} */ e) => apply(e.target.value) },
-        ...control.choices.map((choice) => h("option", { value: choice, selected: choice === control.value }, choice)));
+        ...control.choices.map((choice) => h("option", { value: choice, selected: choice === control.value }, choiceText(control, choice))));
     } else if (control.control === "photo") {
       const id_ = typeof control.value === "string" ? control.value : "";
       const name = id_ ? (files[id_] ?? `a photo (${id_.slice(0, 8)})`) : "none picked";

@@ -169,6 +169,15 @@ AC7 in the same PR (`npm audit`). AC6 a local session with `/local-session`, rep
 - AC1 is held by `scripts/check-docs.js` (`readmeProblems`, so `npm run check` holds it), its test
   in `tests/app/docs.test.js`; the variables it requires are the `ONEFRAME_*` the code reads.
 - The README names what a person sets; `HF_ENDPOINT` replaces a token, which no download reads.
+- One size formatter: `files.size_text` (beside 025's `space_short`) replaces `runs._mb` and
+  `bench_runtime._mb`; the page's `words.js` mirrors it, as `paths.js` mirrors the layout.
+- A choice param may give `choice_labels` ("Base+" for `base_plus`), shown by the page, the
+  engine's messages and SAM 2's Loading text; the value stays the choice, so no format changes.
+- The engine's tools share `oneframe/cli.py` and the Node scripts `scripts/cli.js` (help, exit
+  codes, endings); one per language, since a Node script cannot import the Python one.
+- An `ONEFRAME_UV` naming no file finds no uv (`paths.findUv`), and PATH is not tried behind
+  the person's back; `uvMissing` words it for the app and `tool.js` alike.
+- `models:pin` prints no JSON; its tests read the pin.done event from the journal it writes.
 
 ## Out of scope
 

@@ -5,7 +5,7 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
 - [x] 1. **README and docs.** Split the user README from developer docs (move, do not delete);
   PowerShell-first quick start, sizes, env vars, the `--` rule, `engine:sync` dropped from
   first-run. AC1.
-- [ ] 2. **Developer CLI**: `--help`, human output, long operations state size, destination
+- [x] 2. **Developer CLI**: `--help`, human output, long operations state size, destination
   and completion, every message says what happened and what to do next, exit codes,
   unwritable `--data`, bad `ONEFRAME_UV`. AC2.
 - [ ] 3. **Page chrome**: can't-run banner (`Photo still needs a file. Pick one on the Photo

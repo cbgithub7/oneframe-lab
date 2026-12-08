@@ -17,6 +17,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startTool } from "./cli.js";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TOP = ["app", "engine", "nodes", "contracts", "scripts", "docs", "specs", "tests", "runtimes", ".claude", ".github"];
 const ROOT_FILES = new Set(["package.json", "package-lock.json", "versions.json", "AGENTS.md", "CLAUDE.md", "README.md",
@@ -225,7 +227,18 @@ export function checkDocs(root) {
   return { docs: docs.length, problems };
 }
 
+export const HELP = {
+  name: "npm run docs:check",
+  summary: "Check that every path the docs name exists, the README is a first-run guide, and open specs stay short.",
+  example: "npm run docs:check",
+};
+
 function main() {
+  const started = startTool(HELP, process.argv.slice(2));
+  if (started !== null) {
+    process.exitCode = started;
+    return;
+  }
   const { docs, problems } = checkDocs(ROOT);
   if (problems.length) {
     for (const p of problems) console.log(p);

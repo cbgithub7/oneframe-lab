@@ -4,13 +4,15 @@
 // person set it. The page draws the controls (main.js); a test reads them without a browser.
 
 import { isSet } from "./graph-model.js";
+import { joinAnd } from "./words.js";
 
 /** @typedef {import("../protocol.js").Page.Manifest} Manifest */
 /** @typedef {import("./graph-model.js").Graph} Graph */
 /**
  * @typedef {{ name: string, type: string, control: "number" | "checkbox" | "select" | "text" | "photo" | "json" | "unknown",
  *   label: string, doc: string, min: number | null, max: number | null, step: number | "any" | null,
- *   choices: string[], default: unknown, value: unknown, set: boolean }} Control
+ *   choices: string[], choiceLabels: Record<string, string>, default: unknown, value: unknown, set: boolean }} Control
+ *   `choiceLabels`: a choice as a person reads it, where its manifest names it ("Base+" for base_plus)
  */
 
 /** The control each param type is drawn with. */
@@ -23,6 +25,13 @@ const CONTROLS = /** @type {const} */ ({
   file: "photo",
   json: "json", // a text area holding JSON, the keyboard's way into any structured value (spec 020)
 });
+
+/** @param {unknown} value @returns {Record<string, string>} */
+const labelsOf = (value) => (value !== null && typeof value === "object" && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, String(v)])) : {});
+
+/** A choice as a person reads it. @param {Control} control @param {string} choice */
+export const choiceText = (control, choice) => control.choiceLabels[choice] ?? choice;
 
 /** @param {unknown} value @returns {number | null} */
 const bound = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
@@ -48,6 +57,7 @@ export function formModel(manifest, graph, step) {
       max: bound(row.max),
       step: type === "int" ? 1 : type === "float" ? "any" : null,
       choices: Array.isArray(row.choices) ? row.choices.map(String) : [],
+      choiceLabels: labelsOf(row.choice_labels),
       default: row.default ?? null,
       value: set ? given[name] : (row.default ?? null),
       set,
@@ -86,7 +96,7 @@ export function readControl(control, input) {
     return { value }; // its shape is the engine's to check (oneframe/ports.py), on Run
   }
   if (control.control === "select" && !control.choices.includes(text)) {
-    return { problem: `${control.label} is one of ${control.choices.join(", ")}.` };
+    return { problem: `${control.label} is one of ${joinAnd(control.choices.map((c) => choiceText(control, c)), "or")}.` };
   }
   return { value: text };
 }

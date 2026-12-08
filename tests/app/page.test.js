@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { formModel, readControl } from "../../app/renderer/form.js";
+import { choiceText, formModel, readControl } from "../../app/renderer/form.js";
 import { feeds, isSet, openGraph, resetParam, setParam } from "../../app/renderer/graph-model.js";
 import { readNpz } from "../../app/renderer/npz.js";
 import {
@@ -63,7 +63,12 @@ test("a settings form is drawn from a manifest", () => {
   // Typed values are read within the manifest's bounds before they reach the graph.
   assert.deepEqual(readControl(by.count, "12"), { problem: "Count is at most 9." });
   assert.deepEqual(readControl(by.count, "2.5"), { problem: "Count needs a whole number." });
-  assert.deepEqual(readControl(by.mode, "slow"), { problem: "mode is one of fast, fine." });
+  // The choices as a person reads them, joined in plain English (spec 028).
+  assert.deepEqual(readControl(by.mode, "slow"), { problem: "mode is one of fast or fine." });
+  const labelled = { ...by.mode, choiceLabels: { fine: "Fine detail" } };
+  assert.deepEqual(readControl(labelled, "slow"), { problem: "mode is one of fast or Fine detail." });
+  assert.equal(choiceText(labelled, "fine"), "Fine detail");
+  assert.equal(choiceText(labelled, "fast"), "fast", "a choice without a label is shown as it is");
   const typed = readControl(by.count, "7");
   assert.ok("value" in typed);
 

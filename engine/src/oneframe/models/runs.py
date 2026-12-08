@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from oneframe.errors import Failure
-from oneframe.files import is_free, lock_file, size_text, space_short, write_json
+from oneframe.files import is_free, join_and, lock_file, size_text, space_short, write_json
 from oneframe.layout import Layout
 from oneframe.manifest import Manifest
 from oneframe.memory.fit import Checkpoints
@@ -85,10 +85,6 @@ def _reason(state: str) -> str:
     """The `files` reason for a state: a file a newer app recorded, or in a store this one cannot
     read, is not one this run can trust, as a changed one is not."""
     return "changed" if state in ("newer", "unreadable") else state
-
-
-def _mb(size: int) -> str:
-    return f"{size / 1e6:.1f} MB" if size < 10**9 else f"{size / 1e9:.2f} GB"
 
 
 def checkpoints_for(store: Store | None, manifest: Manifest) -> Checkpoints | None:
@@ -153,16 +149,23 @@ def check_files(store: Store | None, manifest: Manifest, values: Mapping[str, An
         found_checkpoints = checkpoints_for(store, manifest)
         others = sorted((found_checkpoints.present if found_checkpoints else set()) - {checkpoint})
         present = others[0] if others else None
-    described = "; ".join(
-        f"{row['name']} ({row['state'].replace('_', ' ')}, {_mb(row['size'] - row['have'])} to fetch"
-        + (f": {row['why']}" if row.get("why") else "")
-        + ")"
-        for row in rows
+    # Named as the person reads them (spec 028): the node's title, its checkpoint param's label and
+    # the choice's own, sizes by files.size_text; the ids stay in `files` and the command.
+    by = manifest.params[manifest.files_by] if manifest.files_by else None
+    shown = by.shown if by is not None else str
+    described = join_and(
+        [
+            f"{shown(row['name'])} ({row['state'].replace('_', ' ')}, "
+            f"{size_text(row['size'] - row['have'])} to fetch"
+            + (f": {row['why']}" if row.get("why") else "")
+            + ")"
+            for row in rows
+        ]
     )
-    at = f" at {manifest.files_by} {checkpoint}" if checkpoint is not None else ""
-    message = f"{manifest.id}{at} reads files that are not ready: {described}."
-    if present is not None:
-        message += f" Its {manifest.files_by} {present} is downloaded."
+    at = f", {by.title.lower()} {shown(checkpoint)}," if by is not None and checkpoint is not None else ""
+    message = f"{manifest.title}{at} reads files that are not ready: {described}."
+    if by is not None and present is not None:
+        message += f" Its {by.title.lower()} {shown(present)} is downloaded."
     fetch = sum(found.to_fetch(spec.size) for spec, found in missing)
     if store is not None and fetch and reason != "downloading" and state not in ("newer", "unreadable"):
         message += _space(store, fetch)

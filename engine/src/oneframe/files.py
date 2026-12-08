@@ -217,9 +217,21 @@ def space_short(where: PurePath, needed: int, free: int | None = None) -> SpaceS
     return None if needed <= have else SpaceShort(needed, have, where)
 
 
-def size_text(size: int) -> str:
-    """A size in bytes as a person reads it: "1.3 GB", "400 MB"."""
-    return _size(size, None)
+def size_text(size: float | None) -> str:
+    """A size in bytes as a person reads it: "1.3 GB", "400 MB"; "unknown" for a size nobody
+    measured, which is never written as zero. The one way the engine and its tools write a size
+    (spec 028); the page's is `sizeText` in app/renderer/run-view.js, which follows it."""
+    if size is None or isinstance(size, bool):
+        return "unknown"
+    return _size(round(size), None)
+
+
+def join_and(items: list[str]) -> str:
+    """Several things named in one sentence, as a person writes them: "a", "a and b", "a, b and c"
+    (spec 028), never a bare comma list."""
+    if len(items) <= 1:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} and {items[-1]}"
 
 
 def _size(size: int, decimals: int | None) -> str:

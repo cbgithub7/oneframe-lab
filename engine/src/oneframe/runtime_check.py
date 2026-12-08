@@ -26,7 +26,6 @@ job, which installs them all), is a failure. Nothing here names a runtime or a n
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import shutil
@@ -37,9 +36,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from oneframe import BUILTIN_NODES_DIR, REPO_ROOT, __version__, processes
+from oneframe import BUILTIN_NODES_DIR, REPO_ROOT, cli, processes
 from oneframe.child import NODE_API
-from oneframe.layout import Layout, RootRefused, open_root
+from oneframe.layout import Layout
 from oneframe.registry import Registry, discover
 from oneframe.runtimes.definition import RuntimeSet
 from oneframe.runtimes.manager import RuntimeMissing, Runtimes, find_uv
@@ -167,25 +166,33 @@ def check_with_pyright(group: Group, folder: Path, say: Callable[[str], None] = 
     return code == 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="runtime_check", description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("--every-runtime", action="store_true", help="a runtime not installed fails")
-    parser.add_argument("--data", type=Path, default=None, help="data root (default: the dev root)")
-    parser.add_argument(
-        "--nodes", type=Path, action="append", default=None, help="node folders (default: nodes/)"
+def parser() -> cli.ToolParser:
+    found = cli.ToolParser(
+        "runtime:check",
+        "Check each runtime's code, and its nodes', with ruff and pyright at the Python it runs on.",
+        "npm run runtime:check -- --every-runtime",
     )
-    parser.add_argument("--runtimes", type=Path, action="append", default=None, help="runtime definitions")
-    parser.add_argument("--uv", default=None)
-    args = parser.parse_args(argv)
+    found.add_argument(
+        "--every-runtime",
+        action="store_true",
+        help="fail when a runtime is not installed, so its code could not be checked with pyright",
+    )
+    cli.add_data(found)
+    cli.add_nodes(found)
+    cli.add_runtimes(found)
+    cli.add_uv(found, home=False)
+    return found
 
-    try:
-        data, warnings = open_root(args.data.resolve() if args.data else None, version=__version__)
-    except RootRefused as exc:
-        print(exc, file=sys.stderr)
-        return 1
-    for warning in warnings:
-        print(warning, file=sys.stderr)
-    manager = Runtimes(data.resolve(), args.runtimes, uv=find_uv(args.uv))
+
+def main(argv: list[str] | None = None) -> int:
+    """The tool, ended as every tool ends (oneframe/cli.py): its exit code, never a trace."""
+    return cli.run(_run, argv)
+
+
+def _run(argv: list[str] | None) -> int:
+    args = parser().parse_args(argv)
+    data = cli.open_tool_root(args.data)
+    manager = Runtimes(data, args.runtimes, uv=find_uv(args.uv))
     definitions = manager.definitions()
     registry = discover(args.nodes or [BUILTIN_NODES_DIR])
     found = groups(definitions, registry, manager.python_for)
@@ -205,7 +212,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{group.name}: pyright at Python {group.python}, {len(group.folders)} folder(s)")
             if not check_with_pyright(group, folder):
                 failed = True
-    return 1 if failed else 0
+    cli.say("runtime:check found problems; each is named above." if failed else "runtime:check: ok.")
+    return cli.FAILED if failed else cli.DONE
 
 
 if __name__ == "__main__":
