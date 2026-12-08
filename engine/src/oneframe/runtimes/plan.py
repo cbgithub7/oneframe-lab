@@ -10,6 +10,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
+from oneframe.files import SpaceShort
 from oneframe.reading import VERSION, at_least, at_most
 from oneframe.runtimes.definition import Build, RuntimeDef
 
@@ -156,7 +157,10 @@ def plan(runtime: RuntimeDef, profile: dict[str, Any], installed: Collection[str
         and free is not None
         and free < chosen.disk_mb
     ):
-        blocker = f"{chosen.name} needs about {chosen.disk_mb} MB, and the data root has {free} MB free."
+        # As a download that will not fit says it (spec 028): needed, free, where and what to do.
+        blocker = str(
+            SpaceShort(chosen.disk_mb * 10**6, free * 10**6, "the data folder", what="install", about=True)
+        )
     if blocker:
         for row in result.considered:
             if row["chosen"]:

@@ -184,7 +184,8 @@ def test_an_environment_moved_to_another_root_reads_as_moved(tmp_path: Path, tin
     assert manager.status(manager.get("tiny"))["status"] == "moved"
     with pytest.raises(RuntimeMissing) as caught:
         manager.python_for("tiny")
-    assert caught.value.reason == "moved" and "install it again" in str(caught.value)
+    # What to do is its `next`, said once (spec 028).
+    assert caught.value.reason == "moved" and caught.value.next == "Install it again to rebuild it."
     # The first root's own copy is still where it was built.
     assert _manager(first, tiny).status(_manager(first, tiny).get("tiny"))["status"] == "installed"
 

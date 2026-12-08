@@ -475,7 +475,10 @@ def test_too_little_free_disk_blocks_a_build_that_is_not_installed(tmp_path: Pat
     builds = [{**AC1_BUILDS[1], "disk_mb": 6000}, {"name": "cpu", "vendor": "none", "disk_mb": 1500}]
     runtime = _runtime(tmp_path, builds=builds)
     short = plan(runtime, _machine("6.1", "560.94", disk=3000))
-    assert short.blocked == "cu126 needs about 6000 MB, and the data root has 3000 MB free."
+    assert short.blocked == (
+        "This install needs about 6.0 GB, but the drive has only 3.0 GB free (the data folder). "
+        "Free some space, or choose another folder, then try again."
+    )
     assert plan(runtime, _machine("6.1", "560.94", disk=3000), installed={"cu126"}).build == "cu126"
     assert plan(runtime, _machine("6.1", "560.94", disk=7000)).build == "cu126"
 

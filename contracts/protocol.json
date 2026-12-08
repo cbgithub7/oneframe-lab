@@ -147,6 +147,20 @@
         "shadows": { "type": "string", "optional": true }
       }
     },
+    "need": {
+      "doc": "A runtime or a node's files a graph needs and does not have (oneframe/needs.py), and the bytes it would write.",
+      "fields": {
+        "kind": { "type": "string", "doc": "runtime or files" },
+        "id": { "type": "string", "doc": "the runtime's id, or the node's" },
+        "title": { "type": "string", "doc": "as a person reads it" },
+        "state": { "type": "string", "doc": "not_installed, out_of_date, moved, installing, blocked or unknown; for files, a state of models.list's" },
+        "bytes": { "type": "integer", "null": true, "doc": "what it would write; null when not yet measured" },
+        "steps": { "type": "array", "of": "string", "doc": "the graph's steps that need it" },
+        "why": { "type": "string", "null": true, "doc": "why it cannot be installed here, when it cannot" },
+        "checkpoint": { "type": "string", "null": true, "optional": true, "doc": "the checkpoint the graph reads, for files" },
+        "short": { "type": "object", "null": true, "doc": "{message, next}: the refusal it alone would meet, when it would not fit on the drive" }
+      }
+    },
     "connection": {
       "doc": "A port a graph's port could connect to, and how (oneframe/graph.py's fits).",
       "fields": {
@@ -674,6 +688,25 @@
           "order": { "type": "array", "of": "string" },
           "notes": { "type": "array", "of": "string" },
           "depends": { "type": "array", "of": "edge" }
+        }
+      }
+    },
+    "graph.needs": {
+      "doc": "What a graph needs before it can run and does not have: each runtime and node's files, their sizes, and whether they fit on the drive (spec 028).",
+      "by": "engine",
+      "queued": true,
+      "params": {
+        "fields": {
+          "graph": { "type": "object" }
+        }
+      },
+      "answer": {
+        "fields": {
+          "items": { "type": "array", "of": "need" },
+          "bytes": { "type": "integer", "doc": "the total of the sizes known" },
+          "unknown": { "type": "array", "of": "string", "doc": "the titles of those whose size is not yet measured" },
+          "text": { "type": "string", "doc": "each, with its size, in one sentence" },
+          "short": { "type": "object", "null": true, "doc": "{message, next}: the refusal a press would meet, when it would not fit on the drive" }
         }
       }
     },

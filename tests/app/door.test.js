@@ -171,6 +171,7 @@ const ASKING = {
   "nodes.fit": { node: "test.fails" },
   "graph.validate": { graph: GRAPH },
   "graph.fits": { graph: GRAPH, port: "s.text" },
+  "graph.needs": { graph: GRAPH },
   "graphs.get": { name: "first-light" },
   "graphs.save": { name: "mine", graph: GRAPH },
   "graphs.remove": { name: "mine" },

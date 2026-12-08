@@ -50,7 +50,17 @@ def _print(text: str) -> None:
     cli.say(text)
 
 
-def _phase(event: dict[str, Any]) -> str:
+def _once(text: str, last: dict[str, Any]) -> str:
+    """`text` the first time a tool says it, then nothing: a refusal that fails every file of a
+    download (a drive too short) is said once, not once a file (spec 028)."""
+    said: set[str] = last.setdefault("said", set())
+    if not text or text in said:
+        return ""
+    said.add(text)
+    return text
+
+
+def _phase(event: dict[str, Any], last: dict[str, Any] | None = None) -> str:
     """A file's phase in words: what it is doing, and from where or why, never a dump."""
     phase = str(event.get("phase", ""))
     hosts = event.get("hosts")
@@ -59,7 +69,8 @@ def _phase(event: dict[str, Any]) -> str:
         why = f" ({event['why']})" if event.get("why") else ""
         return f"retrying{wait}{why}"
     if phase == "failed":
-        return f"failed: {' '.join(str(event[k]) for k in ('message', 'next') if event.get(k))}".rstrip(": ")
+        why = " ".join(str(event[k]) for k in ("message", "next") if event.get(k))
+        return f"failed: {_once(why, last if last is not None else {})}".rstrip(": ")
     if phase == "downloading" and hosts:
         return f"downloading from {join_and([str(h) for h in hosts])}"
     return phase
@@ -78,7 +89,7 @@ def _shown(event: dict[str, Any], last: dict[str, Any]) -> None:
         share = f" ({100 * event['bytes'] / total:.0f}%)" if total else ""
         _print(f"  {event.get('file')}: {size_text(event['bytes'])} of {size_text(total)}{share}")
     elif kind in ("model.file", "pin.phase"):
-        _print(f"  {event.get('file')}: {_phase(event)}")
+        _print(f"  {event.get('file')}: {_phase(event, last)}")
     elif kind == "model.start":
         files = event.get("files") or []
         doing = "Downloading" if event.get("what") == "download" else "Checking"
@@ -92,19 +103,22 @@ def _shown(event: dict[str, Any], last: dict[str, Any]) -> None:
     elif kind == "pin.file":
         _print(f"  {event.get('file')}: pinned, {size_text(event.get('size'))}, {event.get('format')}")
     elif kind == "pin.file_failed":
-        _print(f"  {event.get('file')}: {_phase({**event, 'phase': 'failed'})}")
+        _print(f"  {event.get('file')}: {_phase({**event, 'phase': 'failed'}, last)}")
     elif kind in ("model.done", "model.failed", "model.stopped"):
         for row in event.get("files") or []:
-            why = f" ({row['failure']['message']})" if row.get("failure") else ""
-            _print(f"  {row.get('name')}: {str(row.get('outcome', '')).replace('_', ' ')}{why}")
+            failure = row.get("failure") or {}
+            why = " ".join(str(failure[k]) for k in ("message", "next") if failure.get(k))
+            said = _once(why, last)
+            outcome = str(row.get("outcome", "")).replace("_", " ")
+            _print(f"  {row.get('name')}: {outcome}{f' ({said})' if said else ''}")
         title = last.get("title", event.get("node"))
         if kind == "model.done":
             _print(f"Done: {title}'s files are in the model store, {last.get('store')}.")
         elif kind == "model.stopped":
             _print("Stopped; the partial download is kept, and the next download resumes it.")
         else:
-            said = " ".join(str(event[k]) for k in ("message", "next") if event.get(k))
-            _print(f"The download did not finish. {said}".strip())
+            said = _once(" ".join(str(event[k]) for k in ("message", "next") if event.get(k)), last)
+            _print(f"The download did not finish. {said or 'Why is said above.'}".strip())
 
 
 def _claimed[T](claim: Callable[[], T]) -> tuple[T, bool] | None:

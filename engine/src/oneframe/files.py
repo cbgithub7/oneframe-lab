@@ -192,35 +192,41 @@ _UNITS = ((10**9, "GB", 1), (10**6, "MB", 0), (10**3, "KB", 0))
 class SpaceShort:
     """A download that will not fit on its drive, as a person reads it: the size it needs, the
     space free, the folder whose drive it is, and what to do next (spec 025; 028's installs too).
-    `message` and `next` are a failure's two parts, and `str()` is both, as the page shows them."""
+    `message` and `next` are a failure's two parts, and `str()` is both, as the page shows them.
+    `what`: "download" or "install"; `about`: the size needed is an estimate (a runtime's)."""
 
     needed: int
     free: int
-    where: PurePath
+    where: PurePath | str
     next: str = SPACE_NEXT
+    what: str = "download"
+    about: bool = False
 
     @property
     def message(self) -> str:
         need, free = _sizes(self.needed, self.free)
-        return f"This download needs {need}, but the drive has only {free} free ({self.where})."
+        about = "about " if self.about else ""
+        return f"This {self.what} needs {about}{need}, but the drive has only {free} free ({self.where})."
 
     def __str__(self) -> str:
         return f"{self.message} {self.next}"
 
 
-def space_short(where: PurePath, needed: int, free: int | None = None) -> SpaceShort | None:
+def space_short(
+    where: PurePath, needed: int, free: int | None = None, what: str = "download", about: bool = False
+) -> SpaceShort | None:
     """Whether `needed` more bytes fit on the drive that holds the folder `where` (exactly as many
     as are free fit): None when they do, else what is short. The one check of a download's space
     before its first byte. `free`: the figure to use instead of reading the drive with `free_bytes`
     (a test's, or one the caller already read)."""
     have = free_bytes(Path(where)) if free is None else free
-    return None if needed <= have else SpaceShort(needed, have, where)
+    return None if needed <= have else SpaceShort(needed, have, where, what=what, about=about)
 
 
 def size_text(size: float | None) -> str:
     """A size in bytes as a person reads it: "1.3 GB", "400 MB"; "unknown" for a size nobody
     measured, which is never written as zero. The one way the engine and its tools write a size
-    (spec 028); the page's is `sizeText` in app/renderer/run-view.js, which follows it."""
+    (spec 028); the page's is `sizeText` in app/renderer/words.js, which follows it."""
     if size is None or isinstance(size, bool):
         return "unknown"
     return _size(round(size), None)

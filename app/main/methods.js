@@ -11,6 +11,7 @@ export const ENGINE_METHODS = new Set([
   "ports.list",
   "graph.validate",
   "graph.fits",
+  "graph.needs",
   "graph.run",
   "graphs.list",
   "graphs.get",

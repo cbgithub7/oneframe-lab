@@ -67,6 +67,7 @@ from oneframe.memory.settings import read_settings
 from oneframe.models.catalog import listing, remove_node, remove_unpinned
 from oneframe.models.jobs import Jobs
 from oneframe.models.runs import in_use
+from oneframe.needs import graph_needs
 from oneframe.node import Emit, Value
 from oneframe.reading import is_sha256
 from oneframe.registry import Registry, discover
@@ -188,6 +189,7 @@ class Engine:
             "ports.list": self.ports_list,
             "graph.validate": self.graph_validate,
             "graph.fits": self.graph_fits,
+            "graph.needs": self.graph_needs,
             "graph.run": self.graph_run,
             "graphs.list": self.graphs_list,
             "graphs.get": self.graphs_get,
@@ -279,6 +281,13 @@ class Engine:
         node, each with how (graph.fits)."""
         graph = Graph.from_json(_required(params, "graph"))
         return fits(graph, str(_required(params, "port")), self.registry)
+
+    def graph_needs(self, params: dict[str, Any]) -> dict[str, Any]:
+        """`{graph}`: each runtime and node's files the graph needs and does not have, their sizes,
+        and the refusal an install or download of them would meet on a drive too short (spec 028).
+        It installs and fetches nothing."""
+        graph = Graph.from_json(_required(params, "graph"))
+        return graph_needs(graph, self.registry, self.runtimes, self.models.store)
 
     def _graphs(self) -> graphs.Listing:
         return graphs.discover(self.graph_roots, self.layout.graphs)
@@ -385,19 +394,19 @@ class Engine:
         return self.runtimes.plans(params.get("runtime"), refresh=bool(params.get("refresh")))
 
     def _refuse_if_running(self, runtime_id: str, doing: str) -> None:
-        """Refused `in_use` while any run uses the runtime, naming each such run."""
+        """Refused `in_use` while any run uses the runtime (spec 028's words: no run id, no runtime
+        id; the page shows it beside the runtime's own button). `doing`: "install" or "remove"."""
         with self._lock:
-            using = [run for run, going in self._runs.items() if runtime_id in going.uses]
-        if len(using) == 1:
-            message = f"Run {using[0]} is using {runtime_id}; stop it before {doing} the runtime."
-            raise InstallRefused(message, "in_use")
+            using = sum(1 for going in self._runs.values() if runtime_id in going.uses)
         if using:
-            message = f"Runs {', '.join(using)} are using {runtime_id}; stop them before {doing} the runtime."
-            raise InstallRefused(message, "in_use")
+            message = (
+                "A run is using this runtime." if using == 1 else f"{using} runs are using this runtime."
+            )
+            raise InstallRefused(message, "in_use", f"Press Stop, then {doing} it.")
 
     def runtimes_install(self, params: dict[str, Any]) -> dict[str, Any]:
         runtime_id = str(_required(params, "runtime"))
-        self._refuse_if_running(runtime_id, "installing")
+        self._refuse_if_running(runtime_id, "install")
         claimed = self.runtimes.begin_install(runtime_id, params.get("build"))
         if claimed is None:
             return {"runtime": runtime_id, "already": True}
@@ -418,7 +427,7 @@ class Engine:
 
     def runtimes_remove(self, params: dict[str, Any]) -> dict[str, Any]:
         runtime_id = str(_required(params, "runtime"))
-        self._refuse_if_running(runtime_id, "removing")
+        self._refuse_if_running(runtime_id, "remove")
         return self.runtimes.remove(runtime_id)
 
     def _node(self, params: dict[str, Any]) -> Any:

@@ -151,9 +151,14 @@ def test_stop_ends_an_install_and_installs_run_one_at_a_time(
         server.event("runtime.progress", runtime="tiny", step="sources")
 
         second = server.call("runtimes.install", {"runtime": "tiny"})
-        assert second["error"]["message"] == "tiny is being installed; runtimes are installed one at a time."
+        # By its title, never its id; what to do said once, as `next` (spec 028).
+        assert (
+            second["error"]["message"]
+            == "The Tiny test runtime is being installed; runtimes are installed one at a time."
+        )
         removing = server.call("runtimes.remove", {"runtime": "tiny"})
-        assert removing["error"]["message"] == "tiny is being installed; stop the install before removing it."
+        assert removing["error"]["message"] == "The Tiny test runtime is being installed."
+        assert removing["error"]["next"] == "Stop the install, then remove it."
         assert server.call("runtimes.list")["result"]["runtimes"][0]["status"] == "installing"
 
         assert server.call("runtimes.stop", {"runtime": "tiny"})["result"] == {"stopping": True}
@@ -668,7 +673,7 @@ def test_nodes_fit_refuses_what_a_graph_would_refuse(
     )
     engine = make_engine(tmp_path / "data", [node_root], Events().append)
     missing = engine.handle({"id": 1, "method": "nodes.fit", "params": {"node": "test.needs_value"}})
-    assert missing is not None and "parameter prompt needs a value" in missing["error"]["message"]
+    assert missing is not None and "prompt still needs a value." in missing["error"]["message"]
     given = engine.handle(
         {
             "id": 2,
@@ -683,7 +688,8 @@ def test_a_runtime_any_run_uses_is_not_removed(
     tmp_path: Path, tiny: Path, make_node: MakeNode, node_root: Path, gates: Gates, make_engine: MakeEngine
 ) -> None:
     """Spec 023, AC6: with two runs going, removing the runtime only the second uses is refused
-    in_use, naming that run, and is allowed once it has ended."""
+    in_use, and is allowed once it has ended. Spec 028: in words that name no run id and no runtime
+    id, and say what to do."""
     make_node(hold_manifest("test.hold"), HOLD_CODE)  # the first run's, in the engine
     in_tiny = hold_manifest("test.hold_in_tiny", where="runtime")
     make_node({**in_tiny, "run": {**in_tiny["run"], "runtime": "tiny"}}, HOLD_CODE)
@@ -706,7 +712,16 @@ def test_a_runtime_any_run_uses_is_not_removed(
         "runtime",
         "in_use",
     )
-    assert removing["error"]["message"] == f"Run {second} is using tiny; stop it before removing the runtime."
+    assert (removing["error"]["message"], removing["error"]["next"]) == (
+        "A run is using this runtime.",
+        "Press Stop, then remove it.",
+    )
+    installing = engine.handle({"id": 4, "method": "runtimes.install", "params": {"runtime": "tiny"}})
+    assert installing is not None and (installing["error"]["message"], installing["error"]["next"]) == (
+        "A run is using this runtime.",
+        "Press Stop, then install it.",
+    )
+    assert second not in str(removing) + str(installing) and "tiny" not in removing["error"]["message"]
     gates.open("second")
     wait_until(
         lambda: [e for e in events.of("run.done") if e["run"] == second], "the second run to end", WAIT_S

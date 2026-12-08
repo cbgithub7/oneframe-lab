@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import HOLD_CODE, Events, Gates, HostRuntimes, MakeNode, call, hold_manifest, wait_until
+from conftest import HOLD_CODE, NO_GPU, Events, Gates, HostRuntimes, MakeNode, call, hold_manifest, wait_until
 from fixtures import fit_node, machines
 from fixtures.hosts import Hosts
 from fixtures.store import put, sha, url_file
@@ -492,3 +492,69 @@ def test_a_list_of_what_is_read_that_will_not_go_is_written_empty(
     with reading(folder, ["e"]):
         assert shas() == ["e"], "the next run lists what it reads, and only that"
     assert not listed.exists()
+
+
+def test_install_everything_states_size_and_checks_space(
+    tmp_path: Path,
+    make_node: MakeNode,
+    node_root: Path,
+    tiny: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Spec 028, AC4: what a graph needs is listed with each size and the total, by title, never
+    by id; with free space faked below it, the refusal names the size needed, the space free, the
+    drive and what to do, as 025's download check does; and models:download refuses the same way,
+    once, starting no download."""
+    from oneframe import files
+    from oneframe.models import tools
+    from oneframe.needs import graph_needs
+
+    reader_node(make_node)
+    data = tmp_path / "data"
+    registry = discover([node_root])
+    runtimes = Runtimes(data, [tiny.parent], profile=lambda: NO_GPU)
+    store = Store(data)
+    needs = graph_needs(graph(), registry, runtimes, store)
+    by = {item["kind"]: item for item in needs["items"]}
+    assert (by["runtime"]["title"], by["runtime"]["state"], by["runtime"]["bytes"]) == (
+        "The Tiny test runtime",
+        "not_installed",
+        10**6,
+    )
+    fetch = len(CONFIG) + len(SMALL)
+    assert (by["files"]["title"], by["files"]["state"], by["files"]["bytes"]) == (
+        "Reads its files's files (small)",
+        "not_downloaded",
+        fetch,
+    )
+    assert by["files"]["checkpoint"] == "small" and by["runtime"]["steps"] == ["n"]
+    assert needs["bytes"] == 10**6 + fetch and needs["unknown"] == []
+    assert needs["text"] == (
+        f"The Tiny test runtime ({files.size_text(10**6)}) and Reads its files's files (small) "
+        f"({files.size_text(fetch)})"
+    )
+    assert needs["short"] is None, "the test's drive has room"
+    assert "'tiny'" not in json.dumps(needs) and "test.reader" not in needs["text"]
+
+    monkeypatch.setattr(files, "free_bytes", lambda _path: 400_000)
+    short = graph_needs(graph(), registry, runtimes, store)["short"]
+    assert short is not None
+    assert re.fullmatch(
+        r"This install needs about 1(\.\d+)? MB, but the drive has only 400 KB free \(.+\)\.",
+        short["message"],
+    ), short
+    assert short["next"] == "Free some space, or choose another folder, then try again."
+
+    # The files alone, on a drive too short for them: models:download refuses before any file.
+    monkeypatch.setattr(Store, "free_bytes", lambda _self: 100)
+    code = tools.download(data, [node_root], "test.reader", None)
+    err = capsys.readouterr().err
+    assert code == 1, err
+    said = f"This download needs {files.size_text(fetch)}, but the drive has only 100 bytes free"
+    assert err.count(said) == 1, err  # said once, not again for each file
+    assert "Free some space, or choose another folder, then try again." in err
+    assert (
+        not list(store.layout.models.rglob("*.part"))
+        and store.presence(sha(SMALL), len(SMALL)).status == "missing"
+    )
