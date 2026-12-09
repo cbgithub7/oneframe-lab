@@ -8,7 +8,7 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
   copy fallback. AC1, AC2.
 - [x] 3. **Pin expansion and the code report**; a gated repo is refused with a clear message.
   AC4.
-- [ ] 4. **Remove and in-use**: removing a checkpoint removes only its view; a view a run reads
+- [x] 4. **Remove and in-use**: removing a checkpoint removes only its view; a view a run reads
   is not rebuilt. AC5, AC6.
 - [ ] 5. **Offline load** from the view in a tiny test library. AC7.
 - [ ] 6. **Docs and the end.** architecture.md, the handoff; `collected.txt`; the full checks;

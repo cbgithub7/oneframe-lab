@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ import pytest
 from conftest import HOLD_CODE, Events, Gates, HostRuntimes, MakeNode, call, hold_manifest, wait_until
 from fixtures import fit_node, machines
 from fixtures.hosts import Hosts
-from fixtures.store import put, sha, url_file
+from fixtures.store import commit_of, hub_folder, put, sha, url_file
 
 from oneframe import BUILTIN_NODES_DIR, bench_fit
 from oneframe.cache import Cache
@@ -445,6 +446,113 @@ def test_a_file_any_run_reads_is_not_removed(
         one.join(30)
         assert in_use(layout) == set()
         assert [e["kind"] for e in events.of("node.failed")] == ["files", "files"]
+    finally:
+        scratch.release()
+
+
+# Reads its repository folder, then holds on its gate, if it has one, until the gate is opened.
+VIEW_HOLD = """
+import json, time
+from pathlib import Path
+
+def run(ctx):
+    config = (ctx.snapshot("tiny") / "config.json").read_text(encoding="utf-8")
+    if ctx.params["gate"]:
+        gate = Path(ctx.params["gate"])
+        ctx.stage("held", gate.name)
+        while not gate.exists():
+            ctx.check_stop()
+            time.sleep(0.02)
+    out = ctx.path("read.json")
+    out.write_text(json.dumps({"config": config, "revision": ctx.revision("tiny")}), encoding="utf-8")
+    ctx.output("text", out)
+"""
+
+
+def test_a_view_a_run_reads_is_not_rebuilt(
+    tmp_path: Path,
+    make_node: MakeNode,
+    node_root: Path,
+    events: Events,
+    gates: Gates,
+    stop_after: Callable[[float], threading.Event],
+) -> None:
+    """Spec 027, AC6: while a run reads a runtime's view at one commit, a run whose node pins the
+    folder at another does not move the view: it waits, and can be stopped while it waits; once the
+    first run ends, the view is rebuilt at the new commit, and the old snapshot is gone."""
+    first = {"config.json": b'{"commit": 1}', "weights.bin": b"first weights " * 50}
+    second = {"config.json": b'{"commit": 2}', "weights.bin": b"second weights " * 50}
+    one, two = commit_of("view", "1"), commit_of("view", "2")
+
+    def node(commit: str, files: dict[str, bytes]) -> None:
+        make_node(
+            {
+                "id": "test.view_hold",
+                "version": "1",
+                "title": "Reads its folder, then holds",
+                "category": "evaluate",
+                "outputs": {"text": "Text"},
+                "params": {"gate": {"type": "string", "default": ""}},
+                "run": {"where": "runtime", "runtime": "test", "entry": "node.py:run"},
+                "devices": ["cpu"],
+                "files": [hub_folder("tiny", "Org/Tiny-Model", commit, files)],
+            },
+            VIEW_HOLD,
+        )
+
+    def graph(gate: str = "") -> Graph:
+        return Graph.from_json(
+            {"version": 1, "nodes": {"r": {"node": "test.view_hold", "params": {"gate": gate}}}, "edges": []}
+        )
+
+    def of_run(run_id: str, kind: str) -> list[dict[str, Any]]:
+        return [e for e in events.of(kind) if e["run"] == run_id]
+
+    data = tmp_path / "data"
+    layout = Layout(data)
+    view = layout.views / "test" / "models--Org--Tiny-Model"
+    put(data, *first.values(), *second.values())
+    node(one, first)
+    scratch = Scratch.claim(layout)  # this process's folder, its lock held, as the engine's is
+    try:
+        reads_one = scheduler(data, node_root)
+        reads_one.tmp_root = scratch.folder
+        stop = stop_after(60)
+        held = threading.Thread(
+            target=reads_one.run, args=(graph(gates("first")), events.append, stop, "first")
+        )
+        held.start()
+        wait_until(lambda: of_run("first", "stage"), "the first run to hold")
+        assert (view / "refs" / "main").read_text(encoding="utf-8") == one
+
+        node(two, second)  # the node is pinned again, at the next commit
+        reads_two = scheduler(data, node_root)
+        reads_two.tmp_root = scratch.folder
+        stopped = threading.Event()
+        waiter = threading.Thread(target=reads_two.run, args=(graph(), events.append, stopped, "stopped"))
+        waiter.start()
+        later = threading.Thread(target=reads_two.run, args=(graph(), events.append, stop, "second"))
+        later.start()
+        wait_until(lambda: of_run("stopped", "run.start") and of_run("second", "run.start"), "both to start")
+        time.sleep(1.0)  # long enough for a view that would be rebuilt to be
+        assert (view / "refs" / "main").read_text(encoding="utf-8") == one
+        assert sorted(p.name for p in (view / "snapshots").iterdir()) == [one]
+        assert of_run("second", "node.start") == [] and of_run("stopped", "node.start") == []
+
+        stopped.set()  # a run waiting for the view is stopped as any other
+        wait_until(lambda: of_run("stopped", "run.stopped"), "the waiting run to stop")
+        waiter.join(30)
+        assert (view / "refs" / "main").read_text(encoding="utf-8") == one
+
+        gates.open("first")
+        held.join(30)
+        assert of_run("first", "run.done"), events.of("run.failed")
+        later.join(30)
+        assert of_run("second", "run.done"), events.of("run.failed")
+        assert (view / "refs" / "main").read_text(encoding="utf-8") == two
+        assert sorted(p.name for p in (view / "snapshots").iterdir()) == [two]
+        result = json.loads((view / "snapshots" / two / "config.json").read_text(encoding="utf-8"))
+        assert result == {"commit": 2}
     finally:
         scratch.release()
 
