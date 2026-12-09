@@ -108,6 +108,16 @@ class LoadContext(Protocol):
         """A file the manifest names, as the model store holds it. Read-only."""
         ...
 
+    def snapshot(self, name: str) -> Path:
+        """A repository folder the manifest names, as its runtime's view lays it out: the
+        `snapshots/<commit>/` folder of the Hugging Face layout, whose `refs/main` names the commit.
+        Read-only."""
+        ...
+
+    def revision(self, name: str) -> str:
+        """The commit that repository folder is pinned at."""
+        ...
+
     def stage(self, name: str, message: str = "") -> None: ...
 
     def progress(self, done: float, total: float | None = None, what: str = "") -> None: ...

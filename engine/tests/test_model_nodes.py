@@ -24,9 +24,9 @@ from typing import Any
 
 import numpy as np
 import pytest
-from conftest import Events, HostRuntimes
+from conftest import Events, HostRuntimes, MakeNode
 from fixtures import machines
-from fixtures.store import put, url_file
+from fixtures.store import commit_of, hub_folder, put, url_file
 from PIL import Image
 
 from oneframe import BUILTIN_NODES_DIR
@@ -44,7 +44,7 @@ from oneframe.models.store import Store
 from oneframe.registry import discover
 from oneframe.runtimes import definition
 from oneframe.runtimes.plan import plan, planned_card
-from oneframe.scheduler import Scheduler
+from oneframe.scheduler import Scheduler, for_root
 
 PHOTO = {"width": 1536, "height": 691}  # engine/tests/models/photo-1536.jpg
 FREE = 50000  # MB of system memory free in each machine's roomy twin
@@ -645,6 +645,81 @@ def test_a_run_that_cannot_fit_is_a_memory_failure(tmp_path: Path, events: Event
     assert failed["kind"] == "memory", failed
     assert "reason" not in failed
     assert of_step(events, "node.fit") != [] and of_step(events, "node.start") == []
+
+
+SNAPSHOT_READER = """
+import json, os
+from pathlib import Path
+
+def _seen(ctx):
+    folder = ctx.snapshot("tiny")
+    try:
+        ctx.snapshot("other")
+        refused = None
+    except Exception as error:
+        refused = str(error)
+    return {
+        "snapshot": str(folder),
+        "revision": ctx.revision("tiny"),
+        "config": (folder / "config.json").read_text(encoding="utf-8"),
+        "head": (folder / "heads" / "head.bin").read_bytes().decode(),
+        "hub": os.environ.get("HF_HUB_CACHE"),
+        "refused": refused,
+    }
+
+def load(ctx):
+    return _seen(ctx)
+
+def run(ctx, state=None):
+    out = ctx.path("seen.json")
+    out.write_text(json.dumps({"load": state, "run": _seen(ctx)}), encoding="utf-8")
+    ctx.output("text", out)
+"""
+
+
+def test_snapshot_and_revision_reach_a_node(tmp_path: Path, make_node: MakeNode, node_root: Path) -> None:
+    """Spec 027, AC3: a node's load and run both get its folder's snapshot, at the view's
+    `models--<owner>--<name>/snapshots/<commit>`, and its revision; the child is told the view is the
+    hub's cache; and a name the node does not read as a folder is refused by name."""
+    data = tmp_path / "data"
+    commit = commit_of("snapshot")
+    files = {"config.json": b'{"layers": 3}', "heads/head.bin": b"a head"}
+    make_node(
+        {
+            "id": "test.snapshot_reader",
+            "version": "1",
+            "title": "Reads its snapshot",
+            "category": "evaluate",
+            "outputs": {"text": "Text"},
+            "run": {"where": "runtime", "runtime": "test", "entry": "node.py:run", "load": "node.py:load"},
+            "devices": ["cpu"],
+            "files": [hub_folder("tiny", "Org/Tiny-Model", commit, files)],
+        },
+        SNAPSHOT_READER,
+    )
+    put(data, *files.values())
+    registry = discover([node_root])
+    assert not registry.problems, registry.problems
+    found = for_root(
+        data,
+        registry,
+        HostRuntimes(),
+        Cache(Layout(data).objects, Layout(data).tmp),
+        machine=lambda _cards: machines.get("no GPU, 32 GB"),
+        tmp_root=Layout(data).tmp / "0",
+    )
+    graph = Graph.from_json({"version": 1, "nodes": {"r": {"node": "test.snapshot_reader"}}, "edges": []})
+    result = found.run(graph, lambda _event: None)
+    assert result.status == "done", result.error
+    seen = json.loads(result.outputs["r"]["text"].path.read_text(encoding="utf-8"))
+    view = Layout(data).views / "test"
+    for stage in ("load", "run"):
+        got = seen[stage]
+        assert Path(got["snapshot"]) == view / "models--Org--Tiny-Model" / "snapshots" / commit, got
+        assert (got["revision"], got["config"], got["head"]) == (commit, '{"layers": 3}', "a head"), got
+        assert got["hub"] is not None and Path(got["hub"]) == view, got
+        assert got["refused"] is not None and "other" in got["refused"], got
+        assert "is not a repository folder this run reads" in got["refused"], got
 
 
 def test_the_coverage_bar_is_20_percent_covered_and_10_percent_outside(tmp_path: Path) -> None:

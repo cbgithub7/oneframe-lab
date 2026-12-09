@@ -1,17 +1,30 @@
 """Spec 003: the files a node reads, declared in its manifest (AC1). A manifest that breaks any rule
-of requirement 1 is refused with every problem named at once."""
+of requirement 1 is refused with every problem named at once.
+
+Spec 027: a repository folder's files, laid out in a runtime's view in the Hugging Face layout, by
+hard links, or copies where links are refused (AC1, AC2); and a view removed with its files and
+nothing else (AC5)."""
 
 from __future__ import annotations
 
 import copy
+import errno
+import json
+import stat
 from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import MakeNode
 from fixtures import fit_node
+from fixtures.store import commit_of, hub_folder, put, sha
 
-from oneframe.manifest import ManifestError, parse
-from oneframe.models.schema import unsafe_path
+from oneframe.manifest import Manifest, ManifestError, parse
+from oneframe.models import store as store_module
+from oneframe.models.catalog import remove_node
+from oneframe.models.schema import FileSpec, unsafe_path
+from oneframe.models.store import Snapshot, Store
+from oneframe.registry import discover
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 SHA = "ab" * 32
@@ -182,3 +195,147 @@ def test_the_memory_models_checkpoint_param_is_the_files_one_and_affects_output(
 )
 def test_unsafe_paths(path: str, why: str | None) -> None:
     assert unsafe_path(path) == why
+
+
+# -- spec 027: the view of repository folders ------------------------------------------------------
+
+REPO = "Org/Tiny-Model"
+TINY = {  # three files in two subfolders
+    "config.json": b'{"layers": 2}\n',
+    "weights/model.safetensors": b"tiny weights " * 300,
+    "weights/heads/head.bin": b"a head " * 200,
+}
+
+
+def _folder_specs(tmp_path: Path, rows: list[dict[str, Any]], **fields: Any) -> tuple[FileSpec, ...]:
+    folder = tmp_path / "node"
+    folder.mkdir(exist_ok=True)
+    return parse(_node(folder, files=rows, **fields), folder).files
+
+
+def _entries(snapshot: Path) -> list[str]:
+    return sorted(p.relative_to(snapshot).as_posix() for p in snapshot.rglob("*") if p.is_file())
+
+
+def _read_only(path: Path) -> bool:
+    return not path.stat().st_mode & stat.S_IWRITE
+
+
+def test_a_view_has_the_hub_layout(tmp_path: Path) -> None:
+    """AC1: a runtime's view lays a folder's files out as `snapshots/<commit>/<paths>`, with
+    `refs/main` holding the commit, as the hub's own cache does."""
+    commit = commit_of("tiny", "1")
+    specs = _folder_specs(tmp_path, [hub_folder("tiny", REPO, commit, TINY)])
+    data = tmp_path / "data"
+    put(data, *TINY.values())
+    found = Store(data).lay_out("tiny_rt", specs, set)
+    base = data / "models" / "views" / "tiny_rt" / "models--Org--Tiny-Model"
+    snapshot = base / "snapshots" / commit
+    assert found == {"tiny": Snapshot(snapshot, commit)}
+    assert (base / "refs" / "main").read_text(encoding="utf-8") == commit  # as the hub writes it
+    assert _entries(snapshot) == sorted(TINY)
+    for path, content in TINY.items():
+        assert (snapshot / path).read_bytes() == content
+    assert sorted(p.name for p in base.iterdir()) == ["refs", "snapshots"]
+    assert [p.name for p in (base / "snapshots").iterdir()] == [commit]
+
+
+def test_a_view_costs_no_second_copy_where_links_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC2: each file of the view is a hard link of the store's own (one file, two names: the same
+    device and inode), and where the drive refuses links (FAT32, exFAT), a read-only copy."""
+    commit = commit_of("tiny", "2")
+    specs = _folder_specs(tmp_path, [hub_folder("tiny", REPO, commit, TINY)])
+    data = tmp_path / "data"
+    put(data, *TINY.values())
+    store = Store(data)
+    snapshot = store.lay_out("linked", specs, set)["tiny"].path
+    for spec in specs:
+        entry, blob = snapshot / str(spec.path), store.blob(spec.sha256)
+        one, two = entry.stat(), blob.stat()
+        assert (one.st_dev, one.st_ino) == (two.st_dev, two.st_ino), spec.path
+        assert two.st_nlink == 2 and _read_only(entry)
+    # Laid out again, nothing changes: each link is already the store's file.
+    assert store.lay_out("linked", specs, set)["tiny"].path == snapshot
+    assert all(store.blob(s.sha256).stat().st_nlink == 2 for s in specs)
+
+    def refused(source: Path, target: Path) -> None:
+        raise OSError(errno.EXDEV, "the drive cannot link these", str(target))
+
+    monkeypatch.setattr(store_module, "hard_link", refused)
+    copied = store.lay_out("copied", specs, set)["tiny"].path
+    for spec in specs:
+        entry, blob = copied / str(spec.path), store.blob(spec.sha256)
+        assert not entry.samefile(blob), spec.path
+        assert entry.read_bytes() == blob.read_bytes() and _read_only(entry)
+        assert blob.stat().st_nlink == 2, "the copy made no link"
+    assert _entries(copied) == sorted(TINY)
+    assert (copied.parent.parent / "refs" / "main").read_text(encoding="utf-8") == commit
+
+
+def _checkpointed(make_node: MakeNode, node_id: str, rows: list[dict[str, Any]]) -> None:
+    make_node(
+        {
+            "id": node_id,
+            "version": "1",
+            "title": "Reads repository folders",
+            "category": "evaluate",
+            "outputs": {"text": "Text"},
+            "params": {"checkpoint": {"type": "choice", "choices": ["small", "large"], "default": "small"}},
+            "run": {"where": "runtime", "runtime": "tiny", "entry": "node.py:run"},
+            "files_by": "checkpoint",
+            "files": rows,
+        }
+    )
+
+
+def test_removing_a_checkpoint_removes_its_view_only(
+    tmp_path: Path, make_node: MakeNode, node_root: Path
+) -> None:
+    """AC5: removing a checkpoint deletes its files and its view's links and folders; the other
+    checkpoint's view, another node's view of a file both pin, and the person's own files stay."""
+    small = {"config.json": b'{"size": "small"}', "weights/model.bin": b"small " * 500}
+    large = {"config.json": b'{"size": "large"}', "weights/model.bin": b"large " * 900}
+    shared = {"tokenizer/vocab.txt": b"a b c\n"}  # in both checkpoints' repositories
+    c_small, c_large = commit_of("small"), commit_of("large")
+    _checkpointed(
+        make_node,
+        "test.folders",
+        [
+            hub_folder("small", "Org/Small", c_small, {**small, **shared}, checkpoints=["small"]),
+            hub_folder("large", "Org/Large", c_large, {**large, **shared}, checkpoints=["large"]),
+        ],
+    )
+    data = tmp_path / "data"
+    put(data, *small.values(), *large.values(), *shared.values())
+    registry = discover([node_root])
+    manifest: Manifest = registry.get("test.folders")
+    store = Store(data)
+    store.lay_out("tiny", manifest.files, set)
+    other = store.lay_out("other_rt", manifest.files_for("small"), set)["small"].path  # a second runtime's
+    views = data / "models" / "views"
+    mine = {data / "graphs" / "mine.json": b'{"version": 1}', data / "inputs" / "photo.png": b"\x89PNG"}
+    for path, content in mine.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    done = remove_node(store, registry, [node_root], manifest, "small", None)
+    assert sorted(r["name"] for r in done["removed"]) == ["small/config.json", "small/weights/model.bin"]
+    assert [k["name"] for k in done["kept"]] == ["small/tokenizer/vocab.txt"]  # the large one pins it too
+    # Its view is gone, in every runtime: links, snapshot, refs and the repository's folder.
+    assert not (views / "tiny" / "models--Org--Small").exists()
+    assert _entries(other) == [], "a file kept for another checkpoint is not this view's to keep"
+    assert not (views / "other_rt").exists(), "a runtime's view with nothing left goes too"
+    # The other checkpoint's view is whole, still the store's own files, which stay read-only.
+    snapshot = views / "tiny" / "models--Org--Large" / "snapshots" / c_large
+    assert _entries(snapshot) == sorted({**large, **shared})
+    assert (snapshot.parent.parent / "refs" / "main").read_text(encoding="utf-8") == c_large
+    for path, content in {**large, **shared}.items():
+        blob = store.blob(sha(content))
+        assert (snapshot / path).samefile(blob) and _read_only(blob), path
+    for content in small.values():
+        assert not store.blob(sha(content)).exists()
+    # The person's own files, untouched.
+    assert {path: path.read_bytes() for path in mine} == mine
+    assert json.loads((data / "graphs" / "mine.json").read_text(encoding="utf-8")) == {"version": 1}

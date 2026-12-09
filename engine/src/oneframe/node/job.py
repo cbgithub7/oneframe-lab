@@ -35,6 +35,10 @@ class Job:
     params: dict[str, Any] = field(default_factory=dict)
     device: str = CPU
     files: dict[str, str] = field(default_factory=dict)  # by name in the manifest: the store's path
+    # Each repository folder the run reads, by its name in the manifest: its snapshot in the view
+    # (`path`) and its commit (`revision`); and the view itself, the hub's cache for the child.
+    snapshots: dict[str, dict[str, str]] = field(default_factory=dict)
+    hub_cache: str | None = None
     attempt: int = 1  # 2 on the engine's retry after running out
     precision: str | None = None
     memory_budget_mb: float | None = None  # the fit's budget on the device; None when not fitted

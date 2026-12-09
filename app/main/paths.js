@@ -112,6 +112,7 @@ export function layout(root) {
     blobs: path.join(root, "models", "blobs"),
     partials: path.join(root, "models", "partial"),
     records: path.join(root, "models", "records"),
+    views: path.join(root, "models", "views"),
     runtimes: path.join(root, "runtimes"),
     uv_cache: path.join(root, "uv", "cache"),
     uv_python: path.join(root, "uv", "python"),

@@ -2,9 +2,9 @@
 
 Each task leaves `npm run check` and `npm run engine:check` green. Tick as they land.
 
-- [ ] 1. **Layout and `ctx`.** The view's path in `layout.py`, `contracts/layout.json` and
+- [x] 1. **Layout and `ctx`.** The view's path in `layout.py`, `contracts/layout.json` and
   `app/main/paths.js`, held equal; `ctx.snapshot` and `ctx.revision`. AC3, AC8.
-- [ ] 2. **The view builder** in `models/store.py`: hub layout, `refs/main`, hard links with a
+- [x] 2. **The view builder** in `models/store.py`: hub layout, `refs/main`, hard links with a
   copy fallback. AC1, AC2.
 - [ ] 3. **Pin expansion and the code report**; a gated repo is refused with a clear message.
   AC4.

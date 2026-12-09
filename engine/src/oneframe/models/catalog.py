@@ -21,9 +21,9 @@ from oneframe.errors import Failure
 from oneframe.files import is_free
 from oneframe.manifest import Manifest
 from oneframe.models.jobs import claim_store, store_lock
-from oneframe.models.runs import in_use, state_of
+from oneframe.models.runs import in_use, state_of, views_in_use
 from oneframe.models.schema import FileSpec
-from oneframe.models.store import Store, StoreRefused, check_sha256
+from oneframe.models.store import Store, StoreRefused, check_sha256, repo_folder
 from oneframe.registry import Registry
 
 
@@ -276,11 +276,52 @@ def remove_node(
             kept.append({"name": spec.name, "sha256": spec.sha256, "pinned_by": others or [manifest.id]})
         elif spec.sha256 not in shas:
             shas.append(spec.sha256)
+    views = _views_of(registry, manifest, specs)
+    reading = sorted(
+        view
+        for view in views_in_use(store.layout)
+        for repo, commit in views
+        if view.endswith(f"/{repo}@{commit}")
+    )
+    if reading:
+        raise Refused(
+            f"A graph that is running reads {len(reading)} of these repository folders; nothing was deleted.",
+            "in_use",
+            "Stop the run, or wait for it to end, then remove again.",
+            reading,
+        )
     done = _delete(store, shas, [], busy_here)
     names = {s.sha256: s.name for s in specs}
     for row in done["removed"]:
         row["name"] = names.get(row.get("sha256", ""))
+    # Its repository folders leave every view too, the files it keeps for another included (spec 027).
+    by_folder: dict[tuple[str, str], list[str]] = {}
+    for spec in specs:
+        if spec.folder is not None and spec.repo is not None and spec.revision is not None:
+            key = (repo_folder(spec.repo), spec.revision)
+            if key in views:
+                by_folder.setdefault((spec.repo, spec.revision), []).append(str(spec.path))
+    for (repo, commit), paths in by_folder.items():
+        store.unview(repo, commit, paths)
     return {"node": manifest.id, "checkpoint": checkpoint, "kept": kept, **done}
+
+
+def _views_of(registry: Registry, manifest: Manifest, specs: list[FileSpec]) -> set[tuple[str, str]]:
+    """The repositories (by their view's folder name) and commits whose view entries removing these
+    files takes: each of their repository folders that no other node, nor another checkpoint of this
+    one, also reads at that commit."""
+    leaving = {(manifest.id, s.name) for s in specs}
+    staying = {
+        (str(s.repo).lower(), s.revision)
+        for m in registry.nodes.values()
+        for s in m.files
+        if s.folder is not None and (m.id, s.name) not in leaving
+    }
+    return {
+        (repo_folder(str(s.repo)), str(s.revision))
+        for s in specs
+        if s.folder is not None and (str(s.repo).lower(), s.revision) not in staying
+    }
 
 
 def remove_unpinned(

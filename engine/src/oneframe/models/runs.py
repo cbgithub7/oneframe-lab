@@ -28,11 +28,12 @@ from oneframe.files import is_free, lock_file, size_text, space_short, write_jso
 from oneframe.layout import Layout
 from oneframe.manifest import Manifest
 from oneframe.memory.fit import Checkpoints
-from oneframe.models.store import Presence, Store
+from oneframe.models.store import Presence, Store, view_id
 
 LOGGER = logging.getLogger(__name__)
 READING = "reading.json"
 READING_FORMAT = 1
+_VIEW = "view:"  # how a view is told apart from a file in the process's count
 # The reason a node gives when several of its files are missing for different reasons: the one a
 # person must act on first.
 ORDER = ("changed", "downloading", "incomplete", "not_downloaded")
@@ -190,14 +191,30 @@ def _space(store: Store, left: int) -> str:
     return f" {short}" if short is not None else f" The drive has room for it ({size_text(free)} free)."
 
 
+def views_of(manifests: list[Manifest]) -> list[str]:
+    """The views these nodes' repository folders are read through (spec 027), as a run lists them:
+    each runtime's view of each repository, at its commit."""
+    return sorted(
+        {
+            view_id(str(manifest.run.runtime), spec.repo, spec.revision)
+            for manifest in manifests
+            for spec in manifest.files
+            if spec.folder is not None and spec.repo is not None and spec.revision is not None
+        }
+    )
+
+
 @contextlib.contextmanager
-def reading(folder: Path | None, shas: list[str]) -> Iterator[None]:
+def reading(folder: Path | None, shas: list[str], views: list[str] | None = None) -> Iterator[None]:
     """List the files a run is reading in this process's own folder for as long as the block runs,
-    beside those of the process's other runs: the list goes only when the last of them ends."""
-    if folder is None or not shas:
+    beside those of the process's other runs: the list goes only when the last of them ends. `views`:
+    the views it reads its repository folders through (views_of), listed beside them, so a view
+    is not moved to another commit under it."""
+    read = set(shas) | {_VIEW + view for view in views or ()}
+    if folder is None or not read:
         yield
         return
-    path, read = folder / READING, set(shas)
+    path = folder / READING
     with _LISTING:
         _LISTED.setdefault(path, Counter()).update(read)
     try:
@@ -235,9 +252,15 @@ def _write_listed(path: Path) -> None:
     written empty instead, so it never names a file after every run has ended."""
     with _WRITING:
         with _LISTING:
-            shas = sorted(_LISTED.get(path, ()))
-        if shas:
-            write_json(path, {"format": READING_FORMAT, "sha256": shas})
+            read = sorted(_LISTED.get(path, ()))
+        shas = [r for r in read if not r.startswith(_VIEW)]
+        views = [r.removeprefix(_VIEW) for r in read if r.startswith(_VIEW)]
+        if read:
+            # `views` is new with spec 027; an older engine reads the files and leaves it, so the
+            # list keeps its format.
+            write_json(
+                path, {"format": READING_FORMAT, "sha256": shas, **({"views": views} if views else {})}
+            )
             return
         try:
             path.unlink(missing_ok=True)
@@ -248,6 +271,16 @@ def _write_listed(path: Path) -> None:
 def in_use(layout: Layout) -> set[str]:
     """The sha256 of every file a run in any live process on this root is reading: the lists in
     `cache/tmp/<n>/` whose process still holds its folder's lock, this process's own included."""
+    return _listed(layout, "sha256")
+
+
+def views_in_use(layout: Layout) -> set[str]:
+    """Every view a run in any live process on this root reads its repository folders through, as
+    `in_use` reads the files (spec 027)."""
+    return _listed(layout, "views")
+
+
+def _listed(layout: Layout, key: str) -> set[str]:
     found: set[str] = set()
     try:
         folders = [p for p in layout.tmp.iterdir() if p.is_dir() and p.name.isdigit()]
@@ -261,7 +294,7 @@ def in_use(layout: Layout) -> set[str]:
             data = json.loads(listed.read_text(encoding="utf-8"))
         except OSError, ValueError:
             continue  # being written or removed this moment
-        shas = data.get("sha256") if isinstance(data, dict) else None
-        if isinstance(shas, list):
-            found.update(str(s) for s in shas)
+        values = data.get(key) if isinstance(data, dict) else None
+        if isinstance(values, list):
+            found.update(str(s) for s in values)
     return found

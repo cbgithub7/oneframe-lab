@@ -34,6 +34,25 @@ def url_file(name: str, data: bytes, *, format: str, url: str | None = None, **m
     return {"name": name, "url": url, "size": len(data), "sha256": sha(data), "format": format, **more}
 
 
+def commit_of(*words: str) -> str:
+    """A full commit hash for a test's repository, made from words so each test's differs."""
+    return hashlib.sha1("/".join(words).encode()).hexdigest()
+
+
+def hub_folder(
+    name: str, repo: str, commit: str, files: dict[str, bytes], *, folder: str = "", **more: Any
+) -> dict[str, Any]:
+    """A manifest's row for a repository folder (spec 027), pinned as the pin tool leaves it: a pin
+    per file, and its `.py` files under `code`."""
+    pins = [
+        {"path": path, "size": len(data), "sha256": sha(data), "format": "other", "gated": False}
+        for path, data in sorted(files.items())
+    ]
+    code = sorted(path for path in files if path.endswith(".py"))
+    row = {"name": name, "hf": repo, "revision": commit, "folder": folder, "gated": False}
+    return {**row, "files": pins, "code": code, **more}
+
+
 def hub_file(
     name: str, repo: str, commit: str, path: str, data: bytes, *, format: str, **more: Any
 ) -> dict[str, Any]:

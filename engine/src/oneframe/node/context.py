@@ -55,6 +55,8 @@ class NodeContext(Context):
         self.memory_budget_mb: float | None = job.memory_budget_mb
         # The files this run reads (spec 003), by their name in the manifest: ctx.file(name).
         self._files: dict[str, str] = dict(job.files)
+        # Its repository folders (spec 027), by name: the snapshot in its runtime's view, and the commit.
+        self._snapshots: dict[str, dict[str, str]] = {k: dict(v) for k, v in job.snapshots.items()}
         self._outputs: dict[str, Any] = {}  # by port: a declared value, or a collection's list
         self._say = say
         self._stop = stop if stop is not None else threading.Event()
@@ -151,6 +153,24 @@ class NodeContext(Context):
             raise NodeFailed(f"{name!r} is not a file this run reads (it reads: {known}).")
         return Path(found)
 
+    def _folder(self, name: str) -> dict[str, str]:
+        found = self._snapshots.get(name)
+        if found is None:
+            known = ", ".join(sorted(self._snapshots)) or "none"
+            raise NodeFailed(f"{name!r} is not a repository folder this run reads (it reads: {known}).")
+        return found
+
+    def snapshot(self, name: str) -> Path:
+        """A repository folder this node reads, by its name in the manifest's `files`: the
+        `snapshots/<commit>/` folder of its runtime's view, in the Hugging Face layout, whose
+        `refs/main` names that commit. The hub's cache (HF_HUB_CACHE) is that view, so a library that
+        looks the repository up by name, offline, finds the same files. Read-only; never write to it."""
+        return Path(self._folder(name)["path"])
+
+    def revision(self, name: str) -> str:
+        """The commit a repository folder this node reads is pinned at."""
+        return self._folder(name)["revision"]
+
     def path(self, name: str) -> Path:
         """A path for a file this run writes. Names stay inside the output folder."""
         target = (self._out_dir / name).resolve()
@@ -236,6 +256,12 @@ class _LoadView(LoadContext):
 
     def file(self, name: str) -> Path:
         return self._ctx.file(name)
+
+    def snapshot(self, name: str) -> Path:
+        return self._ctx.snapshot(name)
+
+    def revision(self, name: str) -> str:
+        return self._ctx.revision(name)
 
     def stage(self, name: str, message: str = "") -> None:
         self._ctx.stage(name, message)

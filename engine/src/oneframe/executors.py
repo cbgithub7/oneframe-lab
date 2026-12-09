@@ -194,7 +194,13 @@ class ProcessExecutor:
             # watches the stdin pipe this process holds, and closes.
             proc = Child.start(
                 child_command(self.python, job_path, exit_with_parent=True),
-                env=child_env(self.base_env, self.env, caches=self.caches, tmp=tmp),
+                env=child_env(
+                    self.base_env,
+                    self.env,
+                    caches=self.caches,
+                    tmp=tmp,
+                    hub=Path(job.hub_cache) if job.hub_cache else None,
+                ),
                 cwd=tmp,
                 stdin="pipe",
                 stderr=tail,

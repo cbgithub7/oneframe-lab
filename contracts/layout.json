@@ -55,6 +55,7 @@
     "blobs": "models/blobs",
     "partials": "models/partial",
     "records": "models/records",
+    "views": "models/views",
     "runtimes": "runtimes",
     "uv_cache": "uv/cache",
     "uv_python": "uv/python",
