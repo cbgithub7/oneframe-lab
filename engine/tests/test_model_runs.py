@@ -516,13 +516,15 @@ def test_a_view_a_run_reads_is_not_rebuilt(
     put(data, *first.values(), *second.values())
     node(one, first)
     scratch = Scratch.claim(layout)  # this process's folder, its lock held, as the engine's is
+    stop, stopped = stop_after(60), threading.Event()
+    threads: list[threading.Thread] = []
     try:
         reads_one = scheduler(data, node_root)
         reads_one.tmp_root = scratch.folder
-        stop = stop_after(60)
         held = threading.Thread(
             target=reads_one.run, args=(graph(gates("first")), events.append, stop, "first")
         )
+        threads.append(held)
         held.start()
         wait_until(lambda: of_run("first", "stage"), "the first run to hold")
         assert (view / "refs" / "main").read_text(encoding="utf-8") == one
@@ -530,10 +532,10 @@ def test_a_view_a_run_reads_is_not_rebuilt(
         node(two, second)  # the node is pinned again, at the next commit
         reads_two = scheduler(data, node_root)
         reads_two.tmp_root = scratch.folder
-        stopped = threading.Event()
         waiter = threading.Thread(target=reads_two.run, args=(graph(), events.append, stopped, "stopped"))
-        waiter.start()
         later = threading.Thread(target=reads_two.run, args=(graph(), events.append, stop, "second"))
+        threads += [waiter, later]
+        waiter.start()
         later.start()
         wait_until(lambda: of_run("stopped", "run.start") and of_run("second", "run.start"), "both to start")
         time.sleep(1.0)  # long enough for a view that would be rebuilt to be
@@ -556,6 +558,11 @@ def test_a_view_a_run_reads_is_not_rebuilt(
         result = json.loads((view / "snapshots" / two / "config.json").read_text(encoding="utf-8"))
         assert result == {"commit": 2}
     finally:
+        # A failed check leaves no run behind to hold the test session open: each is stopped first.
+        stop.set()
+        stopped.set()
+        for thread in threads:
+            thread.join(30)
         scratch.release()
 
 
