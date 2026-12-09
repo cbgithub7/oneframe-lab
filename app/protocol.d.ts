@@ -146,6 +146,28 @@ export declare namespace Wire {
     shadows?: string;
   }
 
+  /** A runtime or a node's files a graph needs and does not have (oneframe/needs.py), and the bytes it would write. */
+  export interface Need {
+    /** runtime or files */
+    kind: string;
+    /** the runtime's id, or the node's */
+    id: string;
+    /** as a person reads it */
+    title: string;
+    /** not_installed, out_of_date, moved, installing, blocked or unknown; for files, a state of models.list's */
+    state: string;
+    /** what it would write; null when not yet measured */
+    bytes: number | null;
+    /** the graph's steps that need it */
+    steps: Array<string>;
+    /** why it cannot be installed here, when it cannot */
+    why: string | null;
+    /** the checkpoint the graph reads, for files */
+    checkpoint?: string | null;
+    /** {message, next}: the refusal it alone would meet, when it would not fit on the drive */
+    short: { [key: string]: unknown } | null;
+  }
+
   /** A port a graph's port could connect to, and how (oneframe/graph.py's fits). */
   export interface Connection {
     /** the node's key in the graph; absent for a node to add */
@@ -670,6 +692,25 @@ export declare namespace Wire {
         order: Array<string>;
         notes: Array<string>;
         depends: Array<Edge>;
+      } | Stopped;
+    };
+    /** What a graph needs before it can run and does not have: each runtime and node's files, their sizes, and whether they fit on the drive (spec 028). Queued, so a stop may answer it {stopped: true}. */
+    "graph.needs": {
+      params: {
+        graph: { [key: string]: unknown };
+      };
+      answer: {
+        items: Array<Need>;
+        /** the total of the sizes known */
+        bytes: number;
+        /** the titles of those whose size is not yet measured */
+        unknown: Array<string>;
+        /** each, with its size, in one sentence */
+        text: string;
+        /** {message, next}: the refusal a press would meet, when it would not fit on the drive */
+        short: { [key: string]: unknown } | null;
+        /** said when the known bytes fit but a runtime's size is not yet measured, so the install may go ahead and room should be left for it */
+        notice: string | null;
       } | Stopped;
     };
     /** What a port of a graph's node could connect to, in the graph and by adding a node. Queued, so a stop may answer it {stopped: true}. */
@@ -1032,6 +1073,28 @@ export declare namespace Page {
     shadows?: string;
   }
 
+  /** A runtime or a node's files a graph needs and does not have (oneframe/needs.py), and the bytes it would write. */
+  export interface Need {
+    /** runtime or files */
+    kind: string;
+    /** the runtime's id, or the node's */
+    id: string;
+    /** as a person reads it */
+    title: string;
+    /** not_installed, out_of_date, moved, installing, blocked or unknown; for files, a state of models.list's */
+    state: string;
+    /** what it would write; null when not yet measured */
+    bytes: number | null;
+    /** the graph's steps that need it */
+    steps: Array<string>;
+    /** why it cannot be installed here, when it cannot */
+    why: string | null;
+    /** the checkpoint the graph reads, for files */
+    checkpoint?: string | null;
+    /** {message, next}: the refusal it alone would meet, when it would not fit on the drive */
+    short: { [key: string]: unknown } | null;
+  }
+
   /** A port a graph's port could connect to, and how (oneframe/graph.py's fits). */
   export interface Connection {
     /** the node's key in the graph; absent for a node to add */
@@ -1556,6 +1619,25 @@ export declare namespace Page {
         order: Array<string>;
         notes: Array<string>;
         depends: Array<Edge>;
+      } | Stopped;
+    };
+    /** What a graph needs before it can run and does not have: each runtime and node's files, their sizes, and whether they fit on the drive (spec 028). Queued, so a stop may answer it {stopped: true}. */
+    "graph.needs": {
+      params: {
+        graph: { [key: string]: unknown };
+      };
+      answer: {
+        items: Array<Need>;
+        /** the total of the sizes known */
+        bytes: number;
+        /** the titles of those whose size is not yet measured */
+        unknown: Array<string>;
+        /** each, with its size, in one sentence */
+        text: string;
+        /** {message, next}: the refusal a press would meet, when it would not fit on the drive */
+        short: { [key: string]: unknown } | null;
+        /** said when the known bytes fit but a runtime's size is not yet measured, so the install may go ahead and room should be left for it */
+        notice: string | null;
       } | Stopped;
     };
     /** What a port of a graph's node could connect to, in the graph and by adding a node. Queued, so a stop may answer it {stopped: true}. */

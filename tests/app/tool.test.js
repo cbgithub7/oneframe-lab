@@ -5,12 +5,14 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
-import { REPO_ROOT, dataRoot, findUv } from "../../app/main/paths.js";
+import { REPO_ROOT, dataRoot, findUv, uvMissing } from "../../app/main/paths.js";
+import { EXIT, EXIT_CODES, HELP_NEXT } from "../../scripts/cli.js";
 import { toolCommand, toolRoot } from "../../scripts/tool.js";
 
 test("the tool's root is --data, then ONEFRAME_DATA, then the dev root", () => {
@@ -109,3 +111,66 @@ test("bench:fit-check runs spec 002's check from the tests folder",
       rmSync(scratch, { recursive: true, force: true });
     }
   });
+
+test("test_each_dev_tool_helps_and_exits_cleanly", async () => {
+  // Every Node script a person runs: --help says what it does, gives an example and helps with
+  // each option, and an option it does not know is bad input, said as such (spec 028, AC2).
+  const scripts = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")).scripts;
+  const files = new Set(["scripts/tool.js", ...Object.values(scripts)
+    .map((command) => /^node (scripts\/[\w-]+\.js)/.exec(String(command))?.[1])
+    .filter((file) => file !== undefined)]);
+  assert.ok(files.size >= 6, [...files].join(", "));
+  for (const file of files) {
+    const { HELP } = await import(pathToFileURL(path.join(REPO_ROOT, file)).href);
+    assert.ok(HELP?.summary && !HELP.summary.includes("\n"), `${file} has no one-line summary`);
+    const help = spawnSync(process.execPath, [file, "--help"], { cwd: REPO_ROOT, encoding: "utf8", timeout: 60_000 });
+    assert.equal(help.status, EXIT.DONE, `${file} --help: ${help.stderr}`);
+    assert.ok(help.stdout.includes(HELP.summary), `${file} --help has no summary:\n${help.stdout}`);
+    assert.ok(help.stdout.includes(`Example:\n  ${HELP.example}`), `${file} --help has no example`);
+    assert.ok(help.stdout.includes(EXIT_CODES), `${file} --help has no exit codes`);
+    for (const [flag, what] of HELP.options ?? []) {
+      assert.ok(what && help.stdout.includes(flag), `${file} --help does not explain ${flag}`);
+    }
+    if (file === "scripts/tool.js") continue; // the tool's own options are the tool's to judge
+    const wrong = spawnSync(process.execPath, [file, "--no-such-option"], { cwd: REPO_ROOT, encoding: "utf8", timeout: 60_000 });
+    assert.equal(wrong.status, EXIT.BAD_INPUT, `${file} --no-such-option: ${wrong.stdout}${wrong.stderr}`);
+    assert.ok(wrong.stderr.includes(HELP_NEXT), wrong.stderr);
+  }
+  assert.deepEqual(EXIT, { DONE: 0, FAILED: 1, BAD_INPUT: 2, STOPPED: 130 });
+  const docs = readFileSync(path.join(REPO_ROOT, "docs", "development.md"), "utf8");
+  for (const code of Object.values(EXIT)) assert.match(docs, new RegExp(`[|] ${code} `), `exit code ${code} is not documented`);
+
+  const scratch = mkdtempSync(path.join(tmpdir(), "oneframe-tool-help-"));
+  try {
+    // An unusable --data: a folder under a file, made inside the test's own folder. Any file stands
+    // for uv, which is never started.
+    const blocker = path.join(scratch, "a-file");
+    writeFileSync(blocker, "not a folder");
+    /** @type {NodeJS.ProcessEnv} */
+    const env = { ...process.env, ONEFRAME_UV: process.execPath };
+    const data = path.join(blocker, "data");
+    const unwritable = spawnSync(process.execPath, ["scripts/tool.js", "oneframe.diagnose", "--data", data],
+      { cwd: REPO_ROOT, env, encoding: "utf8", timeout: 60_000 });
+    assert.equal(unwritable.status, EXIT.BAD_INPUT, unwritable.stderr);
+    assert.match(unwritable.stderr, /^The data folder .+ cannot be used: part of the path is a file, not a folder\. Choose a folder you can write to, with --data or ONEFRAME_DATA, then try again\.$/m);
+    assert.ok(unwritable.stderr.includes(data), unwritable.stderr);
+    assert.doesNotMatch(unwritable.stderr, /\n\s+at |Error:|ENOTDIR|EEXIST/, unwritable.stderr);
+
+    // A bad ONEFRAME_UV: the no_uv message, not spawn ENOENT.
+    const missing = path.join(scratch, "no-such-uv");
+    assert.equal(findUv({ ONEFRAME_UV: missing, PATH: "" }), null);
+    assert.equal(findUv({ ONEFRAME_UV: process.execPath, PATH: "" }), process.execPath);
+    // A command's name is looked for on PATH, as the engine's find_uv starts it.
+    const node = path.basename(process.execPath, ".exe");
+    assert.equal(findUv({ ONEFRAME_UV: node, PATH: path.dirname(process.execPath) }), process.execPath);
+    assert.equal(findUv({ ONEFRAME_UV: "no-such-uv", PATH: path.dirname(process.execPath) }), null);
+    assert.deepEqual(uvMissing({ ONEFRAME_UV: missing }), {
+      message: `uv was not found at ${missing}, which ONEFRAME_UV names.`, next: "Install uv, or set ONEFRAME_UV to its path." });
+    const badUv = spawnSync(process.execPath, ["scripts/tool.js", "oneframe.diagnose", "--data", path.join(scratch, "data")],
+      { cwd: REPO_ROOT, env: { ...process.env, ONEFRAME_UV: missing }, encoding: "utf8", timeout: 60_000 });
+    assert.equal(badUv.status, EXIT.BAD_INPUT, badUv.stderr);
+    assert.equal(badUv.stderr.trim(), `uv was not found at ${missing}, which ONEFRAME_UV names. Install uv, or set ONEFRAME_UV to its path.`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});

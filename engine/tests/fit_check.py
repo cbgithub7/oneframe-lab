@@ -24,7 +24,6 @@ helpers run in the runtime's own interpreter.
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import json
 import re
@@ -36,7 +35,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from oneframe import __version__, hardware
+from oneframe import __version__, cli, hardware
 from oneframe.bench_fit import (
     TOLERANCE_MB,
     card_of,
@@ -51,7 +50,7 @@ from oneframe.bench_fit import (
 )
 from oneframe.environment import child_env
 from oneframe.executors import NodeError, run_probe
-from oneframe.layout import Layout, RootRefused, open_root
+from oneframe.layout import Layout
 from oneframe.manifest import Manifest
 from oneframe.memory.estimate import Device, Learned, Target
 from oneframe.memory.estimate import estimate as estimate_need
@@ -479,25 +478,27 @@ def _progress(event: dict[str, Any]) -> None:
         _say(f"[{event['index']}/{event['total']}] {event['message']}")
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="bench:fit-check", description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument(
-        "--out", type=Path, default=None, help="a report file, or a folder for it (default: <data>/reports/)"
+def parser() -> cli.ToolParser:
+    found = cli.ToolParser(
+        "bench:fit-check",
+        "Run spec 002's check on this machine's card with the test node, and write a report.",
+        "npm run bench:fit-check",
     )
-    parser.add_argument("--data", type=Path, default=None, help="data root (default: the dev root)")
-    parser.add_argument("--runtimes", type=Path, action="append", default=None, help="runtime definitions")
-    parser.add_argument("--uv", default=None)
-    parser.add_argument("--uv-home", type=Path, default=None)
-    args = parser.parse_args(argv)
+    cli.add_out(found)
+    cli.add_data(found)
+    cli.add_runtimes(found)
+    cli.add_uv(found)
+    return found
 
-    try:
-        data, warnings = open_root(args.data.resolve() if args.data else None, version=__version__)
-    except RootRefused as exc:
-        print(exc, file=sys.stderr)
-        return 1
-    data = data.resolve()
-    for warning in warnings:
-        print(warning, file=sys.stderr)
+
+def main(argv: list[str] | None = None) -> int:
+    """The tool, ended as every tool ends (oneframe/cli.py): its exit code, never a trace."""
+    return cli.run(_run, argv)
+
+
+def _run(argv: list[str] | None) -> int:
+    args = parser().parse_args(argv)
+    data = cli.open_tool_root(args.data)
     manager = Runtimes(data, args.runtimes, uv=find_uv(args.uv), uv_home=args.uv_home)
     record: dict[str, Any] = {"date": datetime.now(UTC).isoformat(timespec="seconds"), "engine": __version__}
     # The tool's temporary files, its runs' cache and their jobs, all in its folder under the root.
@@ -506,8 +507,8 @@ def main(argv: list[str] | None = None) -> int:
     path = report_path(args.out or Layout(data).reports, record)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render(record), encoding="utf-8")
-    print(path)
-    return 0
+    cli.say(f"Done. The report is at {path}")
+    return cli.DONE
 
 
 if __name__ == "__main__":

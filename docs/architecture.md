@@ -266,6 +266,11 @@ what no node pins, without the network; `models.remove {node, checkpoint?}` or
 `{unpinned: [...]}` deletes only that, keeping a file another node pins, and is refused while the
 registry has problems, a folder of nodes is missing, a job runs, or a running graph may read the
 file. The page may ask `models.download` and `models.stop`; the rest are not on its list yet.
+`graph.needs {graph}` (`oneframe/needs.py`, spec 028) answers each runtime and node's files a
+graph's steps need and lack, each with its size (a runtime's from its build's `disk_mb`, else
+not yet measured, never counted as zero), their total, and the refusal a drive too short for them would bring, alone and together,
+in `files.space_short`'s words; it installs and fetches nothing. The page's "Install everything
+this graph needs" and its per-card Install and Download buttons read it.
 
 **An ending is sent after its place is free** (`journal.end_when_free`, spec 010). A run lets go of
 its list of the files it reads and of its place among the runs going, an install of its slot and its

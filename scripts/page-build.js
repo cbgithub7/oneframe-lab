@@ -10,6 +10,8 @@ import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startTool } from "./cli.js";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = path.join(ROOT, "app", "renderer");
 /** Where the built page is; the app loads its index.html (app/main/main.js). */
@@ -33,7 +35,17 @@ export async function buildPage() {
   for (const file of ["index.html", "styles.css"]) copyFileSync(path.join(SOURCE, file), path.join(PAGE_DIR, file));
 }
 
+export const HELP = {
+  name: "npm run page:build",
+  summary: "Build the page into dist/renderer/, which the app loads (npm start and npm run e2e run it first).",
+  example: "npm run page:build",
+};
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await buildPage();
-  console.log(`page-build: ${path.relative(ROOT, PAGE_DIR)}`);
+  const started = startTool(HELP, process.argv.slice(2));
+  if (started !== null) process.exitCode = started;
+  else {
+    await buildPage();
+    console.log(`page-build: ${path.relative(ROOT, PAGE_DIR)}`);
+  }
 }

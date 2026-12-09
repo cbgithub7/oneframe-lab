@@ -24,19 +24,17 @@ the nodes pin, so the cache changes only when the files do.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from oneframe import BUILTIN_NODES_DIR, __version__, ports
+from oneframe import BUILTIN_NODES_DIR, cli, ports
 from oneframe.bench_fit import make_scheduler
 from oneframe.graph import Graph
 from oneframe.inputs import import_file
-from oneframe.layout import Layout, RootRefused, open_root
+from oneframe.layout import Layout
 from oneframe.manifest import Manifest
 from oneframe.node import Value
 from oneframe.registry import Registry, discover
@@ -299,31 +297,42 @@ def check(data: Path, registry: Registry, manager: Runtimes) -> int:
     return 1 if failed else 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="run_on_cpu", description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("--data", type=Path, default=None, help="data root (default: the dev root)")
-    parser.add_argument(
-        "--nodes", type=Path, action="append", default=None, help="node folders (default: nodes/)"
+_HERE = Path(__file__).resolve()
+
+
+def parser() -> cli.ToolParser:
+    found = cli.ToolParser(
+        "run_on_cpu",
+        "CI's models (cpu) check: run every runtime node on the processor with its real weights.",
+        f"node scripts/tool.js {_HERE.relative_to(_HERE.parents[3]).as_posix()}",
     )
-    parser.add_argument("--runtimes", type=Path, action="append", default=None, help="runtime definitions")
-    parser.add_argument("--cache-key", action="store_true", help="print the model store's cache key and end")
-    args = parser.parse_args(argv)
+    cli.add_data(found)
+    cli.add_nodes(found)
+    cli.add_runtimes(found)
+    found.add_argument(
+        "--cache-key", action="store_true", help="print the key CI caches the model store under, and end"
+    )
+    return found
+
+
+def main(argv: list[str] | None = None) -> int:
+    """The tool, ended as every tool ends (oneframe/cli.py): its exit code, never a trace."""
+    return cli.run(_run, argv)
+
+
+def _run(argv: list[str] | None) -> int:
+    args = parser().parse_args(argv)
     registry = discover(args.nodes or [BUILTIN_NODES_DIR])
     if registry.problems:
         for path, problems in registry.problems.items():
-            print(f"{path}: {'; '.join(problems)}", file=sys.stderr)
-        return 1
+            cli.say(f"{path}: {'; '.join(problems)}")
+        cli.say("Fix these nodes' manifests, then run the check again.")
+        return cli.FAILED
     if args.cache_key:
         print(cache_key(registry))
-        return 0
-    try:
-        data, warnings = open_root(args.data.resolve() if args.data else None, version=__version__)
-    except RootRefused as exc:
-        print(exc, file=sys.stderr)
-        return 1
-    for warning in warnings:
-        print(warning, file=sys.stderr)
-    return check(data.resolve(), registry, Runtimes(data.resolve(), args.runtimes, uv=find_uv(None)))
+        return cli.DONE
+    data = cli.open_tool_root(args.data)
+    return check(data, registry, Runtimes(data, args.runtimes, uv=find_uv(None)))
 
 
 if __name__ == "__main__":

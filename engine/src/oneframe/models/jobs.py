@@ -25,13 +25,21 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from oneframe import protocol
 from oneframe.errors import Failure, Stopped
-from oneframe.files import FileLock, SpaceShort, lock_file, sha256_file, space_short
+from oneframe.files import (
+    UNMEASURED_ROOM,
+    FileLock,
+    SpaceShort,
+    join_and,
+    lock_file,
+    sha256_file,
+    space_short,
+)
 from oneframe.journal import end_when_free, engine_crash
 from oneframe.manifest import Manifest
 from oneframe.models.schema import FileSpec
@@ -124,6 +132,8 @@ class Job:
     files: list[Outcome]
     specs: dict[str, FileSpec] = field(default_factory=dict)  # by sha256, for a download
     stop: threading.Event = field(default_factory=threading.Event)
+    # The node's runtime would be installed too, and its build gives no disk_mb (spec 028).
+    unmeasured_runtime: bool = False
 
 
 class Jobs:
@@ -154,7 +164,12 @@ class Jobs:
 
     # starting
 
-    def download(self, manifest: Manifest, checkpoints: list[str] | str | None = None) -> dict[str, Any]:
+    def download(
+        self,
+        manifest: Manifest,
+        checkpoints: list[str] | str | None = None,
+        unmeasured_runtime: bool = False,
+    ) -> dict[str, Any]:
         if checkpoints not in (None, "all") and not isinstance(checkpoints, list):
             raise Failure(
                 "checkpoints should be a list of checkpoints, or 'all'.", "bad_params", kind="request"
@@ -163,14 +178,23 @@ class Jobs:
             choices = manifest.params[manifest.files_by].choices if manifest.files_by else ()
             unknown = [c for c in checkpoints if c not in choices]
             if unknown:
+                listed = join_and(list(choices)) if choices else "none"
                 raise Failure(
-                    f"{manifest.id} has no checkpoint {', '.join(map(repr, unknown))}.",
+                    f"{manifest.title} has no checkpoint {join_and([repr(c) for c in unknown])}. "
+                    f"Its checkpoints are: {listed}.",
                     "bad_params",
                     kind="request",
                 )
         specs = files_to_fetch(manifest, checkpoints)
         files = [Outcome(s.name, s.sha256, s.size) for s in specs]
-        job = Job(uuid.uuid4().hex[:12], "download", manifest.id, files, {s.sha256: s for s in specs})
+        job = Job(
+            uuid.uuid4().hex[:12],
+            "download",
+            manifest.id,
+            files,
+            {s.sha256: s for s in specs},
+            unmeasured_runtime=unmeasured_runtime,
+        )
         return self._start(job)
 
     def verify(self, node: str | None, manifests: list[Manifest]) -> dict[str, Any]:
@@ -331,7 +355,13 @@ class Jobs:
             free = self.store.free_bytes()
         except OSError:
             return None
-        return space_short(self.store.layout.models, left, free)
+        short = space_short(self.store.layout.models, left, free)
+        # The known bytes are all this download can check. An unmeasured runtime is not zero, and
+        # a refusal says so; when the known bytes fit, the download goes ahead and the tool says
+        # to leave room (it does not report that the runtime fits too).
+        if short is not None and job.unmeasured_runtime:
+            short = replace(short, next=f"{short.next} {UNMEASURED_ROOM}")
+        return short
 
     def _refused(
         self, job: Job, held: dict[str, Presence], short: SpaceShort, emit: Emit, base: dict[str, Any]

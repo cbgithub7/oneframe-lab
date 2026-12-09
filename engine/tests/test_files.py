@@ -256,3 +256,29 @@ def test_a_download_that_will_not_fit_says_what_it_needs_what_is_free_and_where(
     # with no figure given, the drive itself is read
     monkeypatch.setattr(files, "free_bytes", lambda _path: 10)
     assert files.space_short(tmp_path, 11) is not None and files.space_short(tmp_path, 10) is None
+
+
+def test_a_size_is_written_one_way_exact_halves_included() -> None:
+    """Spec 028: files.size_text, which the page's sizeText follows (tests/app/page.test.js holds
+    the same list): exact halves to the even digit; "size not yet measured" for a size nobody
+    measured, and "0 bytes" for zero, which is a measured size."""
+    sizes = [184_500_000, 185_500_000, 1_250_000_000, 1_350_000_000, 999_500_000, 1_323_815_904, 400_000, 100]
+    assert [files.size_text(s) for s in sizes] == [
+        "184 MB",
+        "186 MB",
+        "1.2 GB",
+        "1.4 GB",
+        "1.0 GB",
+        "1.3 GB",
+        "400 KB",
+        "100 bytes",
+    ]
+    assert files.size_text(None) == "size not yet measured"
+    assert files.size_text(0) == "0 bytes"
+    assert files.size_with_runtime(None, True) == "size not yet measured"
+    assert files.size_with_runtime(0, False) == "0 bytes"
+    assert files.size_with_runtime(1_300_000_000, False) == "1.3 GB"
+    assert files.size_with_runtime(1_300_000_000, True) == (
+        "1.3 GB, plus a runtime whose size isn't measured yet"
+    )
+    assert files.join_and(["a"]) == "a" and files.join_and(["a", "b", "c"]) == "a, b and c"

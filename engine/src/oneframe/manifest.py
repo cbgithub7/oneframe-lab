@@ -46,6 +46,17 @@ class Param:
     # changes how the result is reached (batch size, offloading) and the output stays the same.
     affects: str = "output"
     of: str | None = None  # a json param's port type, whose shape its value is held to (spec 020)
+    # A choice's name as a person reads it ("Base+" for base_plus), where it differs (spec 028).
+    choice_labels: dict[str, str] = field(default_factory=dict[str, str])
+
+    @property
+    def title(self) -> str:
+        """The param as a person reads it: its label, else its name."""
+        return self.label or self.name
+
+    def shown(self, value: Any) -> str:
+        """A value of this param as a person reads it: a choice's label where it has one."""
+        return self.choice_labels.get(str(value), str(value))
 
 
 @dataclass(frozen=True)
@@ -169,6 +180,16 @@ def _param(name: str, row: Any, problems: list[str], words: Vocabulary | None = 
     default = row.get("default")
     if kind == "choice" and default is not None and default not in choices:
         problems.append(f"{where}.default {default!r} is not one of its choices")
+    labels = row.get("choice_labels", {})
+    if not isinstance(labels, dict) or not all(isinstance(v, str) and v.strip() for v in labels.values()):
+        problems.append(f"{where}.choice_labels should map choices to text")
+        labels = {}
+    elif labels and kind != "choice":
+        problems.append(f"{where}.choice_labels is for a choice")
+    else:
+        problems += [
+            f"{where}.choice_labels names {k!r}, which is not a choice" for k in labels if k not in choices
+        ]
     lo, hi = _bound(row, "min", where, problems), _bound(row, "max", where, problems)
     if kind in ("int", "float") and default is not None:
         if not number(default):
@@ -186,6 +207,7 @@ def _param(name: str, row: Any, problems: list[str], words: Vocabulary | None = 
         choices=choices,
         affects=affects,
         of=of,
+        choice_labels={str(k): str(v) for k, v in labels.items()},
     )
     if kind == "json" and of is not None and default is not None:
         why = check_param(f"{where}.default", param, default)

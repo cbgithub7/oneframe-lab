@@ -26,7 +26,20 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { REPO_ROOT, dataRoot, findUv, layout, temporaryEnv } from "../app/main/paths.js";
+import { REPO_ROOT, dataRoot, findUv, layout, temporaryEnv, uvMissing } from "../app/main/paths.js";
+import { EXIT, helpText, wantsHelp } from "./cli.js";
+
+export const HELP = {
+  name: "node scripts/tool.js",
+  usage: "<module | file.py> [args...]",
+  summary: "Run one of the engine's tools with uv, its temporary files kept under its data folder.",
+  example: "node scripts/tool.js oneframe.diagnose --help",
+  /** @type {Array<[string, string]>} */
+  options: [
+    ["<module | file.py>", "the tool: a module such as oneframe.diagnose, or a .py file in the repo"],
+    ["[args...]", "the tool's own arguments; add --help after the tool for its help"],
+  ],
+};
 
 /**
  * The data root the tool will open.
@@ -41,6 +54,30 @@ export function toolRoot(args, env, cwd, platform = process.platform, home = hom
   const given = at >= 0 ? args[at + 1] : args.find((a) => a.startsWith("--data="))?.slice("--data=".length);
   if (given) return path.resolve(cwd, given);
   return dataRoot(env, platform, home, false);
+}
+
+/**
+ * Make the folder uv's temporary files go in, under the tool's data folder. Null when it was
+ * made; else what to say, for a folder that cannot be made or written (spec 028): what happened
+ * and what to do, never Node's trace.
+ * @param {string} tmp
+ * @param {string} root the tool's data folder
+ * @returns {string | null}
+ */
+export function makeToolTmp(tmp, root) {
+  try {
+    mkdirSync(tmp, { recursive: true });
+    return null;
+  } catch (error) {
+    const why = /** @type {NodeJS.ErrnoException} */ (error).code ?? "";
+    const plain = {
+      EACCES: "you may not write there", EPERM: "you may not write there", EROFS: "the drive is read-only",
+      ENOTDIR: "part of the path is a file, not a folder", EEXIST: "part of the path is a file, not a folder",
+      ENOSPC: "the drive is full",
+    }[why] ?? (/** @type {Error} */ (error).message || "it could not be made");
+    return `The data folder ${root} cannot be used: ${plain}. Choose a folder you can write to, with --data or `
+      + "ONEFRAME_DATA, then try again.";
+  }
 }
 
 /**
@@ -66,25 +103,31 @@ export function toolCommand(uv, tool, args, env = process.env, cwd = process.cwd
 
 function main() {
   const [tool, ...args] = process.argv.slice(2);
-  if (!tool) {
-    console.error("usage: node scripts/tool.js <module | file.py> [args...]");
-    return process.exit(2);
+  if (!tool || wantsHelp([tool])) {
+    if (tool) console.log(helpText(HELP));
+    else console.error(`node scripts/tool.js: name the tool to run. Add --help to see how to use it.`);
+    return process.exit(tool ? EXIT.DONE : EXIT.BAD_INPUT);
   }
   const uv = findUv();
   if (!uv) {
-    console.error("uv was not found: install it, or set ONEFRAME_UV to its path.");
-    return process.exit(2);
+    const { message, next } = uvMissing();
+    console.error(`${message} ${next}`);
+    return process.exit(EXIT.BAD_INPUT);
   }
   const { command, args: argv, env, tmp } = toolCommand(uv, tool, args);
-  mkdirSync(tmp, { recursive: true });
+  const refused = makeToolTmp(tmp, toolRoot(args, process.env, process.cwd()));
+  if (refused) {
+    console.error(refused);
+    return process.exit(EXIT.BAD_INPUT);
+  }
   const child = spawn(command, argv, { stdio: "inherit", env });
   // Ctrl+C goes to the tool too, which stops and says so; this waits for it rather than leaving it.
   process.on("SIGINT", () => {});
   child.on("error", (error) => {
-    console.error(`could not start uv: ${error.message}`);
-    process.exit(2);
+    console.error(`uv could not be started (${command}): ${error.message}. Install uv, or set ONEFRAME_UV to its path.`);
+    process.exit(EXIT.BAD_INPUT);
   });
-  child.on("exit", (code, signal) => process.exit(code ?? (signal ? 130 : 1)));
+  child.on("exit", (code, signal) => process.exit(code ?? (signal ? EXIT.STOPPED : EXIT.FAILED)));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

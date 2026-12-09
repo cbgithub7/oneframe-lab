@@ -26,6 +26,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startTool } from "./cli.js";
+
 const ELECTRON_RELEASES = "https://releases.electronjs.org/releases.json";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -347,7 +349,21 @@ export function failureCount(rows, brokenRules, rulesOnly) {
   return rows.filter((r) => r.status === "fail" && (!rulesOnly || r.rule)).length + brokenRules;
 }
 
+export const HELP = {
+  name: "npm run versions",
+  usage: "[-- --rules-only]",
+  summary: "Check that every pinned tool, language, library and action is its latest stable release, or excepted.",
+  example: "npm run versions -- --rules-only",
+  /** @type {Array<[string, string]>} */
+  options: [["--rules-only", "fail only on the rules a change can break, not on pins behind their latest release"]],
+};
+
 async function main() {
+  const started = startTool(HELP, process.argv.slice(2));
+  if (started !== null) {
+    process.exitCode = started;
+    return;
+  }
   const rulesOnly = process.argv.includes("--rules-only");
   const policy = JSON.parse(read("versions.json"));
   const exceptions = new Map((policy.exceptions ?? []).map((/** @type {any} */ e) => [e.name, e]));

@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "title": "A first look: MoGe-2's depth and points",
+  "nodes": {
+    "photo": {
+      "node": "source.image",
+      "params": {},
+      "label": "Photo"
+    },
+    "moge": {
+      "node": "depth.moge2",
+      "params": {},
+      "label": "MoGe-2"
+    }
+  },
+  "edges": [
+    {
+      "from": "photo.image",
+      "to": "moge.image"
+    }
+  ],
+  "page": {
+    "panes": [
+      {
+        "step": "moge",
+        "port": "points"
+      },
+      {
+        "step": "moge",
+        "port": "depth"
+      }
+    ],
+    "files": {}
+  }
+}

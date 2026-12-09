@@ -7,13 +7,20 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { formModel, readControl } from "../../app/renderer/form.js";
+import { cannotRun, choiceText, formModel, readControl } from "../../app/renderer/form.js";
 import { feeds, isSet, openGraph, resetParam, setParam } from "../../app/renderer/graph-model.js";
+import {
+  INSTALLING, INSTALLING_WHY, installAllFace, installStepEnded, newInstall, pressInstallAll,
+} from "../../app/renderer/install-all.js";
+import {
+  installAllLabel, installAllWhy, inUseText, itemRefusal, needOf, offerLabel, plannedSteps, refusalOf,
+} from "../../app/renderer/needs-view.js";
 import { readNpz } from "../../app/renderer/npz.js";
 import {
-  KINDS, REFUSALS, cleared, failureText, going, held, jobView, offerFor, refused, runView, slotText, started, starting, statusLine,
+  KINDS, REFUSALS, RUN_ENDS, afterRunEnd, cleared, isShortcut, slowText, failureText, going, held, jobView, offerFor, refused, runView, slotText, started, starting, statusLine,
   notStartedNotice, stopLabel, stoppedPress, stopping,
 } from "../../app/renderer/run-view.js";
+import { joinAnd, peakText, sizeText, sizeWithRuntime } from "../../app/renderer/words.js";
 import { REPO_ROOT } from "../../app/main/paths.js";
 
 /** @typedef {import("../../app/protocol.js").Page.Manifest} Manifest */
@@ -63,7 +70,12 @@ test("a settings form is drawn from a manifest", () => {
   // Typed values are read within the manifest's bounds before they reach the graph.
   assert.deepEqual(readControl(by.count, "12"), { problem: "Count is at most 9." });
   assert.deepEqual(readControl(by.count, "2.5"), { problem: "Count needs a whole number." });
-  assert.deepEqual(readControl(by.mode, "slow"), { problem: "mode is one of fast, fine." });
+  // The choices as a person reads them, joined in plain English (spec 028).
+  assert.deepEqual(readControl(by.mode, "slow"), { problem: "mode is one of fast or fine." });
+  const labelled = { ...by.mode, choiceLabels: { fine: "Fine detail" } };
+  assert.deepEqual(readControl(labelled, "slow"), { problem: "mode is one of fast or Fine detail." });
+  assert.equal(choiceText(labelled, "fine"), "Fine detail");
+  assert.equal(choiceText(labelled, "fast"), "fast", "a choice without a label is shown as it is");
   const typed = readControl(by.count, "7");
   assert.ok("value" in typed);
 
@@ -672,4 +684,270 @@ test("every viewer is for a port type that exists", () => {
   }
   assert.equal(new Set(named).size, named.length, "one viewer a type");
   for (const type of ["Image", "Depth", "PointMap", "Camera"]) assert.ok(named.includes(type), `a viewer for ${type}`);
+});
+
+/** A run of one step that has ended with `end`. @param {PageEvent} end */
+function endedRun(end) {
+  let state = runView(started(starting(), "a"), { event: "run.start", run: "a", order: ["one"], notes: [] });
+  state = runView(state, end);
+  return state;
+}
+
+/** @typedef {import("../../app/protocol.js").Page.Event} PageEvent */
+
+/** A source node with a file param labelled Photo, as source.image is. @type {Manifest} */
+const PHOTO_NODE = {
+  id: "test.photo", version: "1", title: "Photo", category: "source", outputs: { image: "Image" },
+  params: { path: { type: "file", label: "Photo" } },
+};
+
+test("test_unavailable_actions_and_the_page_chrome", () => {
+  // Spec 028, AC3. The can't-run banner and Run's tooltip name what is missing by the label the
+  // card shows, and where to mend it; never the param's key.
+  let graph = openGraph({ nodes: { photo: { node: "test.photo" } }, edges: [] });
+  const manifests = new Map([[PHOTO_NODE.id, PHOTO_NODE]]);
+  const blocked = cannotRun((node) => manifests.get(node), graph, () => "Photo");
+  assert.deepEqual(blocked, [{ step: "photo", control: "path", text: "Photo still needs a file.", where: "Pick one on the Photo card." }]);
+  assert.equal(`${blocked[0].text} ${blocked[0].where}`, "Photo still needs a file. Pick one on the Photo card.");
+  assert.ok(!JSON.stringify(blocked.map((b) => b.text + b.where)).includes("path"), "not the param's key");
+  graph = setParam(graph, "photo", "path", "a".repeat(64));
+  assert.deepEqual(cannotRun((node) => manifests.get(node), graph, () => "Photo"), [], "a photo picked: nothing keeps it from running");
+  const labelled = openGraph({ nodes: { p: { node: "test.photo", label: "My shot" } }, edges: [] });
+  assert.equal(cannotRun((node) => manifests.get(node), labelled, () => "My shot")[0].where, "Pick one on the My shot card.");
+
+  // New (and opening another graph) clears a stale failure: the bar says nothing of the last run.
+  const failed = endedRun({ event: "run.failed", run: "a", kind: "node", message: "It broke.", retry: false });
+  assert.match(String(statusLine(failed)?.text), /^The run ended with a failure: It broke\./);
+  assert.equal(statusLine(cleared(failed)), null, "New clears the failure");
+  const going_ = runView(started(starting(), "b"), { event: "run.start", run: "b", order: ["one"], notes: [] });
+  assert.equal(statusLine(cleared(going_))?.text, "Running…", "a run still going is still counted");
+
+  // "Warning: slow" says how long, and from what.
+  assert.equal(slowText({ kind: "slow", seconds: 41.6, basis: "measured", alternative: null }),
+    "This may take about 42 seconds on this machine, from the last fit.");
+  assert.equal(slowText({ kind: "slow", seconds: 12, basis: "published", alternative: null }),
+    "This may take about 12 seconds, from the model's published timings.");
+  assert.equal(slowText({ kind: "slow", seconds: null, basis: "unknown", alternative: null }),
+    "This may be slow: how long it takes on this machine is not known yet.");
+  assert.ok(!slowText({ kind: "slow", seconds: 5, basis: "measured" }).includes("Warning"));
+
+  // Install is unavailable while a run uses its runtime, and says so.
+  /** @type {import("../../app/renderer/needs-view.js").Needs} */
+  const needs = { items: [{ kind: "runtime", id: "rt", title: "The Example runtime", state: "out_of_date", bytes: null, steps: ["d"], why: null, short: null }],
+    bytes: 0, unknown: ["The Example runtime"], text: "", short: null, notice: null };
+  assert.equal(installAllWhy(needs, (runtime) => runtime === "rt", false), "A run is using this runtime. Press Stop, then install it.");
+  assert.equal(installAllWhy(needs, () => false, false), null);
+
+  // The page's chrome: each unavailable action has a tooltip slot it is described by; the banner
+  // and the bar are live regions; ids and facets sit behind Technical details; and under 1000 px
+  // wide the three columns become two, so 800x600 keeps every control on screen (the e2e test
+  // measures it in the app).
+  const html = readFileSync(path.join(REPO_ROOT, "app", "renderer", "index.html"), "utf8");
+  for (const id of ["run", "stop", "graph-save", "graph-new", "install-all"]) {
+    assert.match(html, new RegExp(`id="${id}"[^>]*aria-describedby="${id}-why"`), `${id} is described by its tooltip`);
+    assert.match(html, new RegExp(`id="${id}-why" role="tooltip"`), `${id}'s tooltip`);
+    assert.doesNotMatch(html, new RegExp(`id="${id}"[^>]* disabled[ >]`), `${id} stays reachable from the keyboard`);
+  }
+  assert.match(html, /id="cant-run" class="cant-run" aria-live="polite"/);
+  assert.match(html, /id="run-status" class="run-status" role="status" aria-live="polite"/);
+  assert.match(html, /id="advanced"/);
+  const css = readFileSync(path.join(REPO_ROOT, "app", "renderer", "styles.css"), "utf8");
+  assert.match(css, /\[aria-disabled="true"\]:focus-visible \+ \.tip/, "a tooltip shows on keyboard focus");
+  assert.match(css, /@media \(max-width: 1000px\)/);
+  assert.match(css, /\.technical \{ display: none; \}/);
+  // Keyboard shortcuts count as acting; moving the focus does not.
+  assert.equal(isShortcut({ key: "s", ctrlKey: true }), true);
+  assert.equal(isShortcut({ key: "Escape" }), true);
+  assert.equal(isShortcut({ key: "Tab" }), false);
+  assert.equal(isShortcut({ key: "a" }), false);
+  assert.equal(isShortcut({ key: "Control", ctrlKey: true }), false);
+});
+
+test("test_a_queued_card_says_the_card_only_on_a_one_card_machine", () => {
+  const behind = { run: "a", step: "depth" };
+  assert.equal(slotText({ device: "cuda", card: 0, behind }, 1), "the card", "one card: the card");
+  assert.equal(slotText({ device: "cuda", card: 0, behind }, 2), "card 1");
+  assert.equal(slotText({ device: "cuda", card: 1, behind }, 2), "card 2");
+  assert.equal(slotText({ device: "cuda", behind }, 3), "the card", "no card named: the card");
+  assert.equal(slotText({ device: "cpu", behind }, 1), "the processor");
+});
+
+test("test_install_everything_states_size_and_checks_space", () => {
+  // Spec 028, AC4 (the page's half; the engine's is in test_model_runs.py): the action states the
+  // total, with what is not yet measured; refuses with the engine's needed/free/drive/next words
+  // when the drive is short, and then starts nothing; each card's button states its own size; and
+  // nothing names a raw id.
+  /** @type {import("../../app/renderer/needs-view.js").Needs} */
+  const needs = {
+    items: [
+      { kind: "runtime", id: "depth_pro", title: "The Depth Pro runtime", state: "not_installed", bytes: 4_700_000_000, steps: ["d"], why: null, short: null },
+      { kind: "files", id: "depth.pro", title: "Depth Pro's files", state: "not_downloaded", bytes: 1_300_000_000, steps: ["d"], why: null, checkpoint: null, short: null },
+    ],
+    bytes: 6_000_000_000, unknown: [], text: "The Depth Pro runtime (4.7 GB) and Depth Pro's files (1.3 GB)", short: null, notice: null,
+  };
+  assert.equal(installAllLabel(needs), "Install everything this graph needs (6.0 GB)");
+  // As the engine answers it: an unmeasured runtime has no bytes in the total.
+  const unmeasured = {
+    ...needs,
+    items: [
+      { ...needs.items[0], bytes: null },
+      needs.items[1],
+    ],
+    bytes: 1_300_000_000,
+    unknown: ["The Depth Pro runtime"],
+    notice: "The runtime's size isn't measured yet, so leave extra room for it.",
+  };
+  assert.equal(installAllLabel(unmeasured), `Install everything this graph needs (${sizeWithRuntime(1_300_000_000, true)})`);
+  assert.equal(installAllLabel(unmeasured), "Install everything this graph needs (1.3 GB, plus a runtime whose size isn't measured yet)");
+  assert.equal(installAllLabel({ ...unmeasured, items: [unmeasured.items[0]], bytes: 0, unknown: ["The Depth Pro runtime"], notice: null }),
+    "Install everything this graph needs (size not yet measured)");
+  assert.ok(!installAllLabel(unmeasured).includes("and more"));
+  assert.equal(installAllLabel({ ...needs, items: [], bytes: 0 }), "Install everything this graph needs");
+  assert.equal(installAllWhy({ ...needs, items: [], bytes: 0 }, () => false, false), "Everything this graph needs is installed.");
+  assert.equal(refusalOf(needs), null);
+  assert.deepEqual(plannedSteps(needs), [{ kind: "runtime", id: "depth_pro" }, { kind: "files", id: "depth.pro", checkpoint: null }]);
+
+  const message = "This install needs about 6.0 GB, but the drive has only 400 MB free (D:\\OneFrame).";
+  const next = "Free some space, or choose another folder, then try again.";
+  const short = { ...needs, short: { message, next } };
+  assert.equal(refusalOf(short), `${message} ${next}`);
+  assert.match(String(refusalOf(short)), /^This (install|download) needs (about )?[\d.]+ [GMK]B, but the drive has only [\d.]+ [GMK]?B free \(.+\)\. Free some space/);
+
+  const runtime = needOf(needs, "d", "runtime");
+  assert.equal(offerLabel("Install", runtime), "Install (4.7 GB)");
+  assert.equal(offerLabel("Download", needOf(needs, "d", "files")), "Download (1.3 GB)");
+  assert.equal(offerLabel("Install", { ...needs.items[0], bytes: null }), "Install (size not yet measured)");
+  assert.equal(offerLabel("Install", undefined), "Install", "the per-card button remains without a size");
+  assert.equal(itemRefusal({ ...needs.items[1], short: { message: "This download needs 1.3 GB, but the drive has only 400 MB free (D:\\OneFrame).", next } }),
+    `This download needs 1.3 GB, but the drive has only 400 MB free (D:\\OneFrame). ${next}`);
+  for (const text of [installAllLabel(needs), offerLabel("Install", runtime), String(refusalOf(short))]) {
+    assert.ok(!text.includes("depth_pro") && !text.includes("depth.pro"), `${text} names a raw id`);
+  }
+});
+
+test("test_install_and_remove_refusals_stay_on_screen", () => {
+  // Spec 028, AC5: the engine's in-use refusals, in its words (server.py), as the bar shows them;
+  // several things joined with "and"; and each refusal, the can't-run warning and a free-space
+  // refusal stay through a run's events and its end, until the person acts.
+  const install = failureText({ kind: "runtime", reason: "in_use", message: "A run is using this runtime.", next: "Press Stop, then install it.", retry: true });
+  const remove = failureText({ kind: "runtime", reason: "in_use", message: "A run is using this runtime.", next: "Press Stop, then remove it.", retry: true });
+  assert.equal(install, "A run is using this runtime. Press Stop, then install it.");
+  assert.equal(remove, "A run is using this runtime. Press Stop, then remove it.");
+  assert.equal(inUseText("install"), install);
+  assert.equal(inUseText("remove"), remove);
+  assert.equal(joinAnd(["Depth Pro", "MoGe", "SAM 2"]), "Depth Pro, MoGe and SAM 2");
+  assert.equal(joinAnd(["Depth Pro", "MoGe"]), "Depth Pro and MoGe");
+  const space = "This download needs 1.3 GB, but the drive has only 400 MB free (D:\\OneFrame). Free some space, or choose another folder, then try again.";
+  for (const text of [install, remove, space, "Photo still needs a file. Pick one on the Photo card."]) {
+    const notice = { state: "failed", text };
+    for (const end of [{ event: "run.done", run: "a", outputs: {} }, { event: "run.failed", run: "a", kind: "node", message: "x", retry: false }]) {
+      const ended = endedRun(/** @type {PageEvent} */ (end));
+      assert.deepEqual(statusLine(ended, afterRunEnd(notice)), notice, `${text}: stays after ${end.event}`);
+    }
+  }
+});
+
+test("test_a_runs_end_replaces_a_success_notice", () => {
+  // Spec 028, AC8: "Saved as …" gives way to the run's end line; a refusal or the broken-graph
+  // warning stays; a keyboard shortcut is acting, as a click, a change or a submit is.
+  const saved = { state: "ready", text: "Saved as mine.", success: true };
+  const done = endedRun({ event: "run.done", run: "a", outputs: {} });
+  assert.deepEqual(statusLine(done, saved), saved, "until the run ends, the notice shows");
+  assert.equal(statusLine(done, afterRunEnd(saved))?.text, "The run is done.");
+  const failed = endedRun({ event: "run.failed", run: "a", kind: "node", message: "It broke.", next: "Try again.", retry: false });
+  assert.equal(statusLine(failed, afterRunEnd(saved))?.text, "The run ended with a failure: It broke. Try again.");
+  const refusal = { state: "failed", text: REFUSALS.noName };
+  const broken = { state: "warn", text: "bad.json: the graph has no nodes" };
+  for (const notice of [refusal, broken]) assert.deepEqual(statusLine(done, afterRunEnd(notice)), notice, `${notice.text} stays`);
+  assert.ok(RUN_ENDS.has("run.done") && RUN_ENDS.has("run.failed") && RUN_ENDS.has("run.stopped"));
+  assert.equal(isShortcut({ key: "Enter", ctrlKey: true }), true, "a shortcut is acting");
+});
+
+test("the page writes a size as the engine does, exact halves included", () => {
+  // Spec 028: one way to write a size. These are files.size_text's answers (test_files.py holds the
+  // same list), exact halves going to the even digit as Python's format does.
+  const sizes = [184_500_000, 185_500_000, 1_250_000_000, 1_350_000_000, 999_500_000, 1_323_815_904, 400_000, 100];
+  assert.deepEqual(sizes.map(sizeText), ["184 MB", "186 MB", "1.2 GB", "1.4 GB", "1.0 GB", "1.3 GB", "400 KB", "100 bytes"]);
+  assert.equal(sizeText(null), "size not yet measured");
+  assert.equal(sizeText(0), "0 bytes");
+  assert.equal(sizeWithRuntime(1_300_000_000, true), "1.3 GB, plus a runtime whose size isn't measured yet");
+  // 184.5 MB is an exact half: the one formatter rounds it to even, where Math.round would say 185.
+  assert.equal(peakText(184.5), "184 MB on the card at most");
+  assert.equal(peakText(0), "0 bytes on the card at most");
+});
+
+test("install everything is busy from the press, and a second press does the rest only", async () => {
+  // One setup: a double press starts exactly one install and shows Installing… with aria-disabled
+  // (why set, disabled false, so focus stays); a step that fails clears the queue and restores
+  // the label with the failure; a later press, once a runtime is already installed, starts only
+  // the files that remain.
+  /** @type {import("../../app/renderer/needs-view.js").Needs} */
+  const needs = {
+    items: [
+      { kind: "runtime", id: "moge", title: "The MoGe runtime", state: "not_installed", bytes: null, steps: ["moge"], why: null, short: null },
+      { kind: "files", id: "depth.moge2", title: "MoGe-2's files", state: "not_downloaded", bytes: 1_300_000_000, steps: ["moge"], why: null, checkpoint: null, short: null },
+    ],
+    bytes: 1_300_000_000,
+    unknown: ["The MoGe runtime"],
+    text: "The MoGe runtime (size not yet measured)",
+    short: null,
+    notice: "The runtime's size isn't measured yet, so leave extra room for it.",
+  };
+  const label = installAllLabel(needs);
+  /** @type {(value: import("../../app/renderer/needs-view.js").Needs) => void} */
+  let answer = () => {};
+  const pending = new Promise((resolve) => { answer = resolve; });
+  /** @type {string[]} */
+  const started = [];
+  const run = newInstall();
+  /** @type {string[]} */
+  const notices = [];
+  const io = {
+    read: () => pending,
+    refusal: () => /** @type {string | null} */ (null),
+    steps: plannedSteps,
+    start: async (/** @type {{ id: string }} */ step) => { started.push(step.id); return /** @type {const} */ ("started"); },
+    going: () => false,
+    draw: () => {},
+    notice: (/** @type {string} */ text) => { notices.push(text); },
+  };
+  const first = pressInstallAll(run, io);
+  const second = pressInstallAll(run, io);
+  const face = installAllFace(run, label);
+  assert.equal(face.text, INSTALLING);
+  assert.equal(face.why, INSTALLING_WHY);
+  assert.equal(face.disabled, false);
+  assert.equal(run.busy, true);
+  answer(needs);
+  await first;
+  await second;
+  assert.deepEqual(started, ["moge"]);
+  assert.deepEqual(notices, [needs.notice]);
+  assert.equal(installStepEnded(run, "failed", "The download did not finish."), true);
+  assert.deepEqual(run.queue, []);
+  assert.equal(run.busy, false);
+  assert.equal(run.failure, "The download did not finish.");
+  assert.equal(installAllFace(run, label).text, label);
+  assert.equal(installStepEnded(newInstall(), "failed", "a card's own download"), false);
+
+  /** @type {import("../../app/renderer/needs-view.js").Needs} */
+  const rest = {
+    ...needs,
+    items: [needs.items[1]],
+    unknown: [],
+    notice: null,
+  };
+  /** @type {Array<{ kind: string, id: string }>} */
+  const again = [];
+  const follow = newInstall();
+  await pressInstallAll(follow, {
+    ...io,
+    read: async () => rest,
+    start: async (step) => { again.push(step); return "started"; },
+  });
+  assert.deepEqual(again, [{ kind: "files", id: "depth.moge2", checkpoint: null }]);
+  const main = readFileSync(path.join(REPO_ROOT, "app", "renderer", "main.js"), "utf8");
+  assert.match(main, /pressInstallAll\(state\.install/);
+  assert.match(main, /installStepEnded\(state\.install/);
+  assert.match(main, /peakText\(card\.peak_vram_mb\)/);
 });

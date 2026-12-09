@@ -1,6 +1,6 @@
 # 028: First-run and error polish
 
-Status: approved
+Status: in progress ([PR #98](https://github.com/cbgithub7/oneframe-lab/pull/98))
 Owner approval: 2026-12-05, to run alongside 025; this revision folds the UX Reviewer's
 2026-12-05 wording into the approved criteria; the UX Reviewer's two #79 follow-ups
 (a run's end and the bar; card wording) are added as requirement 8 and in requirement 3
@@ -164,6 +164,46 @@ AC7 in the same PR (`npm audit`). AC6 a local session with `/local-session`, rep
 - Both an "Install everything this graph needs" action and the per-card Install buttons
   (owner decision 2026-12-05). Installer versus portable is 030, not this spec.
 - Free space is read through the existing `files.free_bytes`, not a second helper.
+- The first-run graph is a new shipped graph, `graphs/first-depth.json` (MoGe-2 alone, MIT), which
+  sorts first and so opens first; `first-light` stays byte for byte, since spec 031 relies on it.
+- AC1 is held by `scripts/check-docs.js` (`readmeProblems`, so `npm run check` holds it), its test
+  in `tests/app/docs.test.js`; the variables it requires are the `ONEFRAME_*` the code reads.
+- The README names what a person sets; `HF_ENDPOINT` replaces a token, which no download reads.
+- One size formatter: `files.size_text` (beside 025's `space_short`) replaces `runs._mb` and
+  `bench_runtime._mb`; the page's `words.js` mirrors it, as `paths.js` mirrors the layout.
+- A choice param may give `choice_labels` ("Base+" for `base_plus`), shown by the page, the
+  engine's messages and SAM 2's Loading text; the value stays the choice, so no format changes.
+- The engine's tools share `oneframe/cli.py` and the Node scripts `scripts/cli.js` (help, exit
+  codes, endings); one per language, since a Node script cannot import the Python one.
+- An `ONEFRAME_UV` naming no file finds no uv (`paths.findUv`), and PATH is not tried behind
+  the person's back; a bare name in it (`uv`) is looked up on PATH, as the engine starts it;
+  `uvMissing` words it for the app and `tool.js` alike.
+- `models:pin` prints no JSON; its tests read the pin.done event from the journal it writes.
+- A new engine method, `graph.needs` (`oneframe/needs.py`), answers what a graph lacks, sizes and
+  the space refusal, alone and together: the engine knows each step's files and runtime build.
+- A runtime's size is its build's `disk_mb`, said "not yet measured" until a bench report gives
+  it; none is added here, since a definition's edit makes installed runtimes out of date.
+- An unmeasured runtime is never counted as zero: the free-space check uses the known bytes
+  only, and `files.size_with_runtime` (mirrored by `sizeWithRuntime`) says the plus phrase; when
+  those bytes fit, the install may go ahead and `notice` is the room sentence, and a refusal says
+  that too.
+- An unavailable action is `aria-disabled` (it keeps the keyboard's focus) and described by a
+  tooltip shown on hover and focus; a press of it is refused before any handler hears it.
+- The can't-run check runs on the page from the form model, answering at once; the engine's plan
+  says the same thing in the same words (`graph.py`) when Run is pressed.
+- Ids and facets sit behind a "Technical details" toggle; port types show their name, the full type
+  on hover. Under 1000 px wide the cards sit beside a 200 px catalogue, with the results below.
+- A notice is `success` only for what an action did ("Saved as …"); a keyboard shortcut is a key
+  with Ctrl, Alt or the system key, or Escape.
+- Runtime failures name the runtime by its title and say what to do once, as `next`; several
+  runs using a runtime read "2 runs are using this runtime.".
+- The page rounds an exact half to even, as Python's format does, so a size reads the same in
+  the page and the engine; a runtime and files on one drive are refused once, together
+  ("install and download"), and an install already going is not counted again.
+- The tools' help examples say `<node>` and `<runtime>`, and the docs check reads the first
+  run's model and size from the first graph, so nothing outside a node's folder names a model.
+- "Install everything" starts the runtimes, then the files, one at a time, and stops at a failure.
+- Tasks 3 to 6 landed as two commits, the engine's and the page's: `main.js` holds all four.
 
 ## Out of scope
 

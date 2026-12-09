@@ -64,8 +64,9 @@ def test_a_runtime_that_does_not_exist_is_an_exit_code_not_a_crash(
     tmp_path: Path, tiny: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code = bench_runtime.main(["nope", "--data", str(tmp_path), "--runtimes", str(tiny.parent)])
-    assert code == 1
-    assert "No runtime called 'nope' is defined." in capsys.readouterr().err
+    assert code == 2  # bad input: nothing was started (spec 028)
+    said = capsys.readouterr().err
+    assert "No runtime called 'nope'. The runtimes are: " in said and "Traceback" not in said
 
 
 def test_a_number_the_machine_did_not_give_is_reported_unknown_not_zero() -> None:
@@ -84,6 +85,7 @@ def test_a_number_the_machine_did_not_give_is_reported_unknown_not_zero() -> Non
         "install": {"ok": False, "message": "no"},
     }
     report = bench_runtime.render(record)
-    assert "unknown total" in report and "Free disk on the data root: unknown" in report
-    assert "System memory: unknown free of unknown" in report  # a record from before spec 002
+    assert "size not yet measured total" in report
+    assert "Free disk on the data root: size not yet measured" in report
+    assert "System memory: size not yet measured free of size not yet measured" in report
     assert "0 MB" not in report

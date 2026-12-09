@@ -298,7 +298,9 @@ def step_params(
     for name, param in manifest.params.items():
         value = given.get(name, param.default)
         if value is None:
-            problems.append(f"parameter {name} needs a value")
+            # By the label a person reads on the card (spec 028), not the param's key.
+            needs = "a file" if param.type == "file" else "a value"
+            problems.append(f"{param.title} still needs {needs}.")
             continue
         why = check_param(name, param, value)
         if why:
@@ -306,7 +308,7 @@ def step_params(
         elif param.type == "file":
             found = find(imports, value) if imports is not None else None
             if found is None:
-                problems.append(f"{name}: no imported file has the id {value}")
+                problems.append(f"{param.title}: no imported file has the id {value}")
             else:
                 value = str(found)
         params[name] = value

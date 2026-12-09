@@ -14,7 +14,6 @@ is kept where it is only a word; and Hugging Face tokens (`hf_...`) are scrubbed
 
 from __future__ import annotations
 
-import argparse
 import json
 import platform
 import re
@@ -24,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from oneframe import __version__, hardware, processes
+from oneframe import __version__, cli, hardware, processes
 from oneframe.layout import Layout, default_root
 from oneframe.runtimes.manager import Runtimes, find_uv
 
@@ -155,12 +154,31 @@ def write(data: Path, out: Path, homes: Iterable[str], runtime_roots: list[Path]
     return out
 
 
+def parser() -> cli.ToolParser:
+    found = cli.ToolParser(
+        "diagnose",
+        "Write one file to hand over when something failed, with your user name taken out of every path.",
+        "npm run diagnose",
+    )
+    cli.add_data(found)
+    found.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="where to write the report (default: the data folder's reports/)",
+    )
+    cli.add_runtimes(found)
+    return found
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="diagnose", description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("--data", type=Path, default=None, help="the data root (default: the dev root)")
-    parser.add_argument("--out", type=Path, default=None, help="the file (default: <data>/reports/)")
-    parser.add_argument("--runtimes", type=Path, action="append", default=None, help="a folder of runtimes")
-    args = parser.parse_args(argv)
+    """The tool, ended as every tool ends (oneframe/cli.py): its exit code, never a trace."""
+    return cli.run(_run, argv)
+
+
+def _run(argv: list[str] | None) -> int:
+    args = parser().parse_args(argv)
     # The root is read as it is, never claimed or upgraded: a root the engine refuses is exactly
     # the one worth a report, and the report must not change what it describes. Only reports/ is
     # written.
@@ -168,9 +186,15 @@ def main(argv: list[str] | None = None) -> int:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out = args.out or Layout(data).reports / f"diagnose-{stamp}.json"
     home = Path.home()
-    written = write(data, out, [str(home), *short_names(home)], args.runtimes)
-    print(f"The report is at {written}", file=sys.stderr)
-    return 0
+    try:
+        written = write(data, out, [str(home), *short_names(home)], args.runtimes)
+    except OSError as exc:
+        raise cli.BadInput(
+            f"The report cannot be written to {out}: {exc.strerror or exc}. Choose a data folder you can "
+            "write to, with --data or ONEFRAME_DATA, or another file with --out, then try again."
+        ) from exc
+    cli.say(f"Done. The report is at {written}; attach it to an issue.")
+    return cli.DONE
 
 
 if __name__ == "__main__":

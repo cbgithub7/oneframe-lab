@@ -279,3 +279,66 @@ test("a ninth run is refused, and a refusal stays until the person acts", async 
     await close();
   }
 });
+
+test("unavailable actions say why from the keyboard, and the page fits 800x600", async () => {
+  // Spec 028, AC3 in the app: with no photo picked, Run cannot be pressed, and says why in a
+  // tooltip the keyboard reaches; the banner says the same, by the card's label, and its link takes
+  // the focus to the card's control; ids sit behind Technical details; New clears the last run's
+  // status; and at 800x600 the bar's actions, the banner and the cards are on screen, with nothing
+  // wider than the window.
+  const { app, page, close, data } = await start();
+  try {
+    await page.getByRole("combobox", { name: "Graph", exact: true }).selectOption({ label: "Test: a relief, seen two ways" });
+    await expect(page.getByRole("heading", { name: "Photo", exact: true }), "the graph opened").toBeVisible();
+    const run = page.locator("#run");
+    const why = "Photo still needs a file. Pick one on the Photo card.";
+    await expect(run, "Run cannot be pressed").toBeDisabled();
+    await expect(page.locator("#cant-run"), "the banner says why, by the card's label").toHaveText(why);
+    await expect(page.locator("#cant-run")).toHaveAttribute("aria-live", "polite");
+    await page.locator("#graph-save").focus();
+    await page.keyboard.press("Tab");
+    await expect(run, "the keyboard reaches Run").toBeFocused();
+    await expect(run).toHaveAttribute("aria-describedby", "run-why");
+    await expect(page.locator("#run-why"), "its tooltip shows on focus").toBeVisible();
+    await expect(page.locator("#run-why")).toHaveText(why);
+    await run.press("Enter");
+    await expect(page.locator('article[data-step="photo"]'), "a press that cannot run starts nothing").toHaveAttribute("data-phase", "idle");
+    await page.locator("#cant-run").getByRole("button", { name: "Pick one on the Photo card." }).click();
+    await expect(page.locator("#ctl-photo-path"), "the banner's link reaches the card's control").toBeFocused();
+    await expect(page.locator("#install-all"), "nothing to install").toBeDisabled();
+    await expect(page.locator("#install-all-why")).toHaveText("Everything this graph needs is installed.");
+
+    const id = page.locator('article[data-step="photo"] header .id');
+    await expect(id, "a node's id is behind Technical details").toBeHidden();
+    await page.getByLabel("Technical details").check();
+    await expect(id).toBeVisible();
+    await page.getByLabel("Technical details").uncheck();
+
+    await page.locator("#ctl-photo-path").click();
+    await expect(page.locator("#cant-run"), "the banner goes once the photo is picked").toHaveText("");
+    await expect(run).toBeEnabled();
+    await run.click();
+    await expect(page.locator("#run-status"), "the run ended").toHaveText("The run is done.", { timeout: 60_000 });
+    await page.locator("#graph-new").click();
+    await expect(page.locator("#run-status"), "New clears the last run's status").toHaveText("");
+
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(800, 600));
+    await page.getByRole("combobox", { name: "Graph", exact: true }).selectOption({ label: "Test: a relief, seen two ways" });
+    await expect.poll(() => page.evaluate("[innerWidth, innerHeight]"), "the window is 800x600").toEqual([800, 600]);
+    expect(await page.evaluate("document.documentElement.scrollWidth"), "nothing wider than the window").toBeLessThanOrEqual(800);
+    for (const selector of ["#run", "#stop", "#install-all", "#graph-save", "#cant-run", 'article[data-step="photo"]']) {
+      const box = await page.locator(selector).boundingBox();
+      expect(box, `${selector} is drawn`).not.toBeNull();
+      const { x, y, width } = /** @type {{ x: number, y: number, width: number }} */ (box);
+      expect(x >= 0 && x + width <= 800 && y >= 0 && y < 600, `${selector} is on screen at 800x600: ${JSON.stringify(box)}`).toBe(true);
+    }
+    await run.focus();
+    const tip = await page.locator("#run-why").boundingBox();
+    expect(tip && tip.x >= 0 && tip.x + tip.width <= 800 && tip.y + tip.height <= 600, `Run's tooltip is on screen: ${JSON.stringify(tip)}`).toBe(true);
+  } catch (error) {
+    await report(page, data);
+    throw error;
+  } finally {
+    await close();
+  }
+});

@@ -513,8 +513,10 @@ def test_no_clicks_gives_an_empty_collection(tmp_path: Path, events: Events) -> 
     assert (failed.get("reason"), failed.get("bytes_left")) == ("not_downloaded", small.size)
     assert re.fullmatch(
         re.escape(
-            "segment.sam2 at size small reads files that are not ready: small (not downloaded, "
-            f"{small.size / 1e6:.1f} MB to fetch). The drive has room for it ("
+            # By the node's title, its param's label and the choice's, in files.size_text's sizes:
+            # never the raw id or the 184.4 MB of a second formatter (spec 028).
+            "SAM 2.1 (segment from clicks), model size Small, reads files that are not ready: Small "
+            f"(not downloaded, {round(small.size / 1e6)} MB to fetch). The drive has room for it ("
         )
         + r"[\d.]+ [GMK]B free\)\.",
         failed["message"],
@@ -624,6 +626,12 @@ def test_each_size_is_built_from_its_sam21_config(
     result = world.run(world.photo(32, 24), clicks(32, 24, [point(1, 1)]), events, size=size)
     assert result.status == "done", result.error
     assert [built["config"] for built in sam.built] == [SAM21[size]]
+    # The Loading line uses the manifest's label ("Base+"), not the choice's key (spec 028).
+    labels = json.loads((BUILTIN_NODES_DIR / SEGMENTER / "node.json").read_text(encoding="utf-8"))
+    assert labels["params"]["size"]["choice_labels"]["base_plus"] == "Base+"
+    if size == "base_plus":
+        said = [e.get("message") for e in events.of("stage")]
+        assert "Loading SAM 2.1 (Base+)" in said, said
 
 
 def test_a_run_that_cannot_fit_is_a_memory_failure(tmp_path: Path, events: Events) -> None:

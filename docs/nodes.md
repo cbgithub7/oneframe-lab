@@ -54,6 +54,9 @@ with that runtime's interpreter where it is installed ([runtimes.md](runtimes.md
   (made from generated views). An output without one inherits the weakest trust of its inputs.
 - **Params** with `"affects": "speed"` do not change the result, so they are not part of the
   cache key. Every other parameter is.
+- **A `choice` param** may give `choice_labels`, the text a person reads for each choice, such as
+  `{"base_plus": "Base+"}`; the value stays the choice. The page's list, the engine's messages and
+  the node's own progress text show the label, so no one reads a raw value where a name would do.
 - **A `file` param** holds an import's id, the sha256 of a file the person picked, which the app
   copied into the data root's `inputs/`; never a path. The node is given that file's path in
   `ctx.params`, so it reads a file, and it is keyed by the file's content.

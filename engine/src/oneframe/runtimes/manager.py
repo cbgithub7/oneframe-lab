@@ -154,6 +154,15 @@ class Runtimes:
                 out[build.name] = marker
         return out
 
+    def named(self, runtime_id: str, the: str = "The") -> str:
+        """A runtime as a person reads it, "The MoGe runtime" (spec 028): its title, never its id,
+        unless no definition gives one. `the`: "the" within a sentence."""
+        found = self.definitions().runtimes.get(runtime_id)
+        if found is None:
+            return f"{the} runtime {runtime_id!r}"
+        title = found.title
+        return f"{the} {title}" if title.lower().endswith("runtime") else f"{the} {title} runtime"
+
     def plan_for(self, runtime: RuntimeDef, refresh: bool = False) -> Plan:
         return plan(runtime, self.profile(refresh), installed=set(self._markers(runtime)))
 
@@ -233,44 +242,37 @@ class Runtimes:
     def python_for(self, runtime_id: str) -> Path:
         """The interpreter of the build this machine runs, or RuntimeMissing saying why not."""
         runtime = self.get(runtime_id)
+        named = self.named(runtime_id)
         the_plan = self.plan_for(runtime)
         if the_plan.blocked:
-            raise RuntimeMissing(
-                f"The runtime {runtime_id!r} cannot run here: {the_plan.blocked}", reason="blocked"
-            )
+            raise RuntimeMissing(f"{named} cannot run here: {the_plan.blocked}", reason="blocked")
         state = self.status(runtime, the_plan)["status"]
-        install = f"Install the runtime {runtime_id}."
+        # Said once each, by the runtime's title: what happened, then what to do (spec 028).
         if state == "installing":
             raise RuntimeMissing(
-                f"The runtime {runtime_id!r} is being installed; run again when it is done.",
-                "installing",
-                "Run again when the install is done.",
+                f"{named} is being installed.", "installing", "Run again when the install is done."
             )
         if state == "newer_format":
             raise RuntimeMissing(
-                f"The runtime {runtime_id!r} was installed by a newer version of the app, and is left "
-                "as it is. Use that version, or another data root.",
+                f"{named} was installed by a newer version of the app, and is left as it is.",
                 reason="newer_format",
+                next="Use that version, or another data root.",
             )
         if state == "moved":
             raise RuntimeMissing(
-                f"The runtime {runtime_id!r} was built in another data root and moved here; install "
-                "it again to rebuild it.",
+                f"{named} was built in another data root and moved here.",
                 reason="moved",
-                next=install,
+                next="Install it again to rebuild it.",
             )
         if state == "out_of_date":
             raise RuntimeMissing(
-                f"The runtime {runtime_id!r} is out of date: its lock or definition changed since it "
-                "was installed. Install it again to rebuild it.",
+                f"{named} is out of date: its lock or definition changed since it was installed.",
                 reason="out_of_date",
-                next=install,
+                next="Install it again to rebuild it.",
             )
         if state != "installed":
             raise RuntimeMissing(
-                f"The runtime {runtime_id!r} is not installed; install its {the_plan.build} build first.",
-                reason="not_installed",
-                next=install,
+                f"{named} is not installed.", reason="not_installed", next="Install it, then run again."
             )
         return runtime_install.interpreter(
             runtime_install.env_dir(self.data, runtime.id, str(the_plan.build))
@@ -324,8 +326,8 @@ class Runtimes:
         lock = FileLock(lock_file(Layout(self.data).locks, f"runtime-{runtime_id}"))
         if not lock.acquire():
             raise InstallRefused(
-                f"{runtime_id} is being installed or removed by another process on this data root; "
-                "try again when it is done.",
+                f"{self.named(runtime_id)} is being installed or removed by another process on this "
+                "data root.",
                 reason="locked",
                 next="Try again when it is done.",
             )
@@ -343,11 +345,11 @@ class Runtimes:
         if build is not None and build != planned:
             if runtime.build(build) is None:
                 raise InstallRefused(
-                    f"The runtime {runtime_id!r} has no build called {build!r}.", "wrong_build"
+                    f"{self.named(runtime_id)} has no build called {build!r}.", "wrong_build"
                 )
             why = next((r["why"] for r in the_plan.considered if r["build"] == build), "")
             raise InstallRefused(
-                f"This machine runs the {planned} build of {runtime_id!r}; "
+                f"This machine runs the {planned} build of {self.named(runtime_id, 'the')}; "
                 f"only the planned build is installed. {why}".strip(),
                 "wrong_build",
             )
@@ -356,7 +358,7 @@ class Runtimes:
         with self._lock:
             if self._busy is not None:
                 raise InstallRefused(
-                    f"{self._busy[0]} is being installed; runtimes are installed one at a time.",
+                    f"{self.named(self._busy[0])} is being installed; runtimes are installed one at a time.",
                     "busy",
                     "Try again when it is done.",
                 )
@@ -365,8 +367,8 @@ class Runtimes:
                 state = self.status(runtime, the_plan)["status"]
                 if state == "newer_format":
                     raise InstallRefused(
-                        f"The runtime {runtime_id!r} was installed by a newer version of the app; it "
-                        "is left as it is.",
+                        f"{self.named(runtime_id)} was installed by a newer version of the app, and is "
+                        "left as it is.",
                         "newer_format",
                     )
             except BaseException:
@@ -448,7 +450,9 @@ class Runtimes:
         self.get(runtime_id)
         if self.installing() == runtime_id:
             raise InstallRefused(
-                f"{runtime_id} is being installed; stop the install before removing it.", "installing"
+                f"{self.named(runtime_id)} is being installed.",
+                "installing",
+                "Stop the install, then remove it.",
             )
         with self._runtime_lock(runtime_id):
             return self._remove(runtime_id)
@@ -462,8 +466,8 @@ class Runtimes:
             marker = runtime_install.read_marker(env)
             if marker is not None and runtime_install.marker_problem(env, marker) == "newer_format":
                 raise InstallRefused(
-                    f"The {env.name} build of {runtime_id!r} was installed by a newer version of the "
-                    "app; it is left as it is.",
+                    f"Its {env.name} build was installed by a newer version of the app, and is left "
+                    f"as it is: {self.named(runtime_id)}.",
                     "newer_format",
                 )
         if target.is_symlink() or target.resolve().parent != root or target.name != runtime_id:

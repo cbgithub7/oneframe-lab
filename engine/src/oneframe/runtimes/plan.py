@@ -10,6 +10,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
+from oneframe.files import UNMEASURED_ROOM, SpaceShort
 from oneframe.reading import VERSION, at_least, at_most
 from oneframe.runtimes.definition import Build, RuntimeDef
 
@@ -149,14 +150,19 @@ def plan(runtime: RuntimeDef, profile: dict[str, Any], installed: Collection[str
         )
         blocker += " Prebuilt wheels are not supported yet."
     free = profile.get("disk_free_mb")
+    # A missing disk_mb is not zero and not a reason to skip the disk: the build is still planned,
+    # and the note says to leave room. Exactly as much free as disk_mb asks still fits (`<`).
     if (
         not blocker
         and chosen.name not in installed
-        and chosen.disk_mb
+        and chosen.disk_mb is not None
         and free is not None
         and free < chosen.disk_mb
     ):
-        blocker = f"{chosen.name} needs about {chosen.disk_mb} MB, and the data root has {free} MB free."
+        # As a download that will not fit says it (spec 028): needed, free, where and what to do.
+        blocker = str(
+            SpaceShort(chosen.disk_mb * 10**6, free * 10**6, "the data folder", what="install", about=True)
+        )
     if blocker:
         for row in result.considered:
             if row["chosen"]:
@@ -165,4 +171,6 @@ def plan(runtime: RuntimeDef, profile: dict[str, Any], installed: Collection[str
         result.blocked = result.why = blocker
         return result
     result.build = chosen.name
+    if chosen.name not in installed and chosen.disk_mb is None:
+        result.notes.append(UNMEASURED_ROOM)
     return result

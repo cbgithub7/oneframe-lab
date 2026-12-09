@@ -38,6 +38,12 @@
         "large"
       ],
       "default": "small",
+      "choice_labels": {
+        "tiny": "Tiny",
+        "small": "Small",
+        "base_plus": "Base+",
+        "large": "Large"
+      },
       "label": "Model size",
       "doc": "Larger models find an object's edges better, and take more memory and time; each size is its own download."
     }

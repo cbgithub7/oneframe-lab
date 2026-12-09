@@ -23,7 +23,8 @@ h1, h2, h3, h4 { margin: 0; }
 button, select, input, textarea { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
 button { padding: 3px 10px; cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--quiet); }
-button:disabled, select:disabled, input:disabled { opacity: 0.6; cursor: default; }
+button:disabled, select:disabled, input:disabled, button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+button[aria-disabled="true"]:hover { border-color: var(--line); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 select, input[type="text"], input[type="number"] { padding: 3px 6px; }
 textarea { padding: 3px 6px; font-family: ui-monospace, monospace; max-width: 100%; }
@@ -38,6 +39,27 @@ input[type="number"] { width: 8em; }
 [data-state="ready"] { color: var(--good); }
 [data-state="failed"] { color: var(--bad); }
 [data-state="warn"] { color: var(--warn); }
+
+/* An action that cannot be pressed says why: its tooltip shows while it is hovered or has the
+   keyboard's focus (spec 028), and is its description for a screen reader whether shown or not. */
+.has-tip { position: relative; display: inline-flex; }
+.tip { display: none; position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; width: max-content;
+  max-width: min(320px, 80vw); padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--raised); color: var(--text); font-size: 12px; font-weight: normal; white-space: normal; }
+.bar .tip { left: auto; right: 0; }
+.has-tip:hover > [aria-disabled="true"] + .tip:not(:empty),
+.has-tip > [aria-disabled="true"]:focus-visible + .tip:not(:empty),
+.has-tip > [aria-disabled="true"]:focus + .tip:not(:empty) { display: block; }
+
+/* What keeps the graph from running, with a link to the card that mends it. */
+.cant-run:empty { display: none; }
+.cant-run { padding: 4px 16px; border-bottom: 1px solid var(--line); color: var(--warn); font-size: 13px; }
+.cant-run p { margin: 0; }
+button.link { background: none; border: 0; padding: 0; color: var(--focus); text-decoration: underline; cursor: pointer; }
+
+/* Ids and facets are for those who ask for them (Technical details); titles come first. */
+.technical { display: none; }
+body.advanced .technical { display: revert; }
 
 .layout { flex: 1; display: grid; grid-template-columns: 280px minmax(340px, 1fr) minmax(360px, 1.4fr); min-height: 0; }
 .panel { padding: 12px 16px; overflow: auto; border-right: 1px solid var(--line); }
@@ -80,6 +102,20 @@ input[type="number"] { width: 8em; }
 .run .phase { font-weight: 600; }
 .fit { color: var(--quiet); }
 progress { width: 100%; max-width: 280px; }
+
+/* At 800×600, and anything under about 1000 px wide: the cards beside a narrow catalogue, the
+   results under them, and nothing wider than the window (spec 028). */
+@media (max-width: 1000px) {
+  .layout { grid-template-columns: minmax(0, 1fr) 200px; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .layout > .cards { grid-column: 1; grid-row: 1; }
+  .layout > .catalogue { grid-column: 2; grid-row: 1; border-right: 0; }
+  .layout > .panes { grid-column: 1 / -1; grid-row: 2; border-top: 1px solid var(--line); }
+  .panel { padding: 8px 10px; }
+  .bar { padding: 6px 10px; gap: 6px 10px; }
+  .control > label, .control > .label { min-width: 0; }
+  #panes { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .pane, .pane .body { min-height: 200px; }
+}
 
 #panes { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; align-content: start; }
 .pane { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; min-height: 320px; }

@@ -128,21 +128,42 @@ export function layout(root) {
 
 /**
  * Find uv: ONEFRAME_UV, then PATH. The packaged app will carry its own pinned uv; until then a
- * developer's uv is used and the engine project pins the minimum version it accepts.
+ * developer's uv is used and the engine project pins the minimum version it accepts. An
+ * ONEFRAME_UV that names no file finds nothing, rather than a path that fails to start (spec 028):
+ * the person set it, so PATH is not tried behind their back, and uvMissing says what to do.
  * @param {NodeJS.ProcessEnv} [env]
  * @param {NodeJS.Platform} [platform]
  * @returns {string | null}
  */
 export function findUv(env = process.env, platform = process.platform) {
-  if (env.ONEFRAME_UV) return env.ONEFRAME_UV;
-  const exe = platform === "win32" ? "uv.exe" : "uv";
   const dirs = (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean);
+  /** @param {string} file */
+  const found = (file) => [file, ...(platform === "win32" && !file.toLowerCase().endsWith(".exe") ? [`${file}.exe`] : [])]
+    .find((candidate) => existsSync(candidate)) ?? null;
+  if (env.ONEFRAME_UV) {
+    const named = env.ONEFRAME_UV;
+    // A command's name (`uv`) is looked for on PATH, as the engine's find_uv starts it; a path, there.
+    if (!/[\\/]/.test(named)) return dirs.map((dir) => found(path.join(dir, named))).find(Boolean) ?? null;
+    return found(named);
+  }
   const extra = [path.join(homedir(), ".local", "bin"), path.join(homedir(), ".cargo", "bin")];
   for (const dir of [...dirs, ...extra]) {
-    const candidate = path.join(dir, exe);
-    if (existsSync(candidate)) return candidate;
+    const candidate = found(path.join(dir, "uv"));
+    if (candidate) return candidate;
   }
   return null;
+}
+
+/**
+ * Why findUv found nothing, said as the `no_uv` failure says it: what happened, and what to do.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {{ message: string, next: string }}
+ */
+export function uvMissing(env = process.env) {
+  return {
+    message: env.ONEFRAME_UV ? `uv was not found at ${env.ONEFRAME_UV}, which ONEFRAME_UV names.` : "uv was not found.",
+    next: "Install uv, or set ONEFRAME_UV to its path.",
+  };
 }
 
 /**

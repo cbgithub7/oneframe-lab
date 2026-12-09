@@ -507,7 +507,7 @@ def test_a_file_param_names_an_import(
             "title": "R",
             "category": "evaluate",
             "outputs": {"text": "Text"},
-            "params": {"path": {"type": "file"}},
+            "params": {"path": {"type": "file", "label": "Photo"}},
         },
         "from pathlib import Path\n"
         "def run(ctx):\n"
@@ -540,3 +540,30 @@ def test_a_file_param_names_an_import(
             plan(reads(value), registry_for(), layout.inputs)
         [problem] = refused.value.problems
         assert (problem["node"], needle in problem["message"]) == ("r", True), problem
+        # Named by the label the card shows, as an empty photo is, not by the param's key.
+        if needle == "no imported file":
+            assert problem["message"].startswith("Photo:"), problem
+            assert not problem["message"].startswith("path:"), problem
+
+
+def test_a_param_with_no_value_is_named_by_its_label(
+    make_node: MakeNode, registry_for: Callable[[], Registry]
+) -> None:
+    """Spec 028: a file param nobody picked is named as the card shows it, "Photo still needs a
+    file.", never by its key; a param without a label by its key, which is all it has."""
+    make_node(
+        {
+            "id": "test.photo",
+            "version": "1",
+            "title": "Photo",
+            "category": "source",
+            "outputs": {"text": "Text"},
+            "params": {"path": {"type": "file", "label": "Photo"}, "note": {"type": "string"}},
+        },
+        "def run(ctx):\n    pass\n",
+    )
+    with pytest.raises(GraphError) as refused:
+        plan(_graph({"photo": {"node": "test.photo"}}, []), registry_for())
+    text = str(refused.value)
+    assert "Photo still needs a file." in text and "note still needs a value." in text, text
+    assert "parameter path" not in text

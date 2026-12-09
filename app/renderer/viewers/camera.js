@@ -13,14 +13,17 @@ export async function show({ host, value, url }) {
   const camera = /** @type {Record<string, unknown>} */ (await response.json());
   const list = document.createElement("dl");
   list.className = "facts";
+  const facets = new Set(Object.keys(value.facets));
   for (const [k, v] of Object.entries({ ...value.facets, ...camera })) {
     const dt = document.createElement("dt");
     const dd = document.createElement("dd");
+    // A facet (model=pinhole) is the type's, behind Technical details; the numbers come first.
+    if (facets.has(k) && !(k in camera)) dt.className = dd.className = "technical";
     dt.textContent = k;
     dd.textContent = typeof v === "string" ? v : text(v);
     list.append(dt, dd);
   }
   host.replaceChildren(list);
   const f = typeof camera.fx === "number" ? ` fx ${text(camera.fx)} px` : "";
-  return { summary: `${value.facets.model ?? "camera"}${f}` };
+  return { summary: `Camera${f ? `,${f}` : ""}` };
 }

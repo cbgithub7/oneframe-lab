@@ -18,6 +18,7 @@ is a pixel, so x = width is off the photo; a box corner is an edge, so it may li
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from oneframe.node import Context, LoadContext
@@ -90,6 +91,13 @@ def objects(clicks: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+def size_name(size: str) -> str:
+    """A size as the person reads it ("Base+" for base_plus): its label in this node's manifest,
+    the one place the names are kept (spec 028)."""
+    manifest = json.loads(Path(__file__).with_name("node.json").read_text(encoding="utf-8"))
+    return str(manifest["params"]["size"].get("choice_labels", {}).get(size, size))
+
+
 def note(marked: int) -> str | None:
     """What a mask with this many marked pixels says, if anything."""
     if marked == 0:
@@ -104,7 +112,7 @@ def load(ctx: LoadContext) -> Any:
     from sam2.sam2_image_predictor import SAM2ImagePredictor
 
     size = str(ctx.params["size"])
-    ctx.stage("load", f"Loading SAM 2.1 ({size})")
+    ctx.stage("load", f"Loading SAM 2.1 ({size_name(size)})")
     model = build_sam2(CONFIGS[size], ckpt_path=str(ctx.file(size)), device=ctx.device)
     return SAM2ImagePredictor(model)
 

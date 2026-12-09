@@ -5,14 +5,21 @@
 // graph, a model or a runtime; the models it draws from are plain modules beside it, which the
 // node tests check without a browser (tests/app/page.test.js).
 
-import { formModel, readControl } from "./form.js";
+import { cannotRun, choiceText, formModel, readControl } from "./form.js";
 import {
   addNode, connect, emptyGraph, feeds, forEngine, isShown, nameFile, openGraph, portsOf, removeEdge,
   removeNode, resetParam, setParam, showItem, showPane, splitRef, typeName,
 } from "./graph-model.js";
 import {
-  REFUSALS, cleared, failureText, going, held, idle, jobView, refused, runView, slotText, started, starting, statusLine,
-  notStartedNotice, stopLabel, stopping,
+  advanceInstall, installAllFace, installStepEnded, newInstall, pressInstallAll,
+} from "./install-all.js";
+import {
+  installAllLabel, installAllWhy, inUseText, itemRefusal, needOf, offerLabel, plannedSteps, refusalOf,
+} from "./needs-view.js";
+import { peakText } from "./words.js";
+import {
+  REFUSALS, RUN_ENDS, afterRunEnd, cleared, failureText, going, held, idle, isShortcut, jobView, refused, runView, slotText,
+  slowText, started, starting, statusLine, notStartedNotice, stopLabel, stopping,
 } from "./run-view.js";
 import { showValue, valueUrl } from "./viewer.js";
 
@@ -40,6 +47,9 @@ const ui = {
   save: /** @type {HTMLButtonElement} */ (byId("graph-save")),
   run: /** @type {HTMLButtonElement} */ (byId("run")),
   stop: /** @type {HTMLButtonElement} */ (byId("stop")),
+  installAll: /** @type {HTMLButtonElement} */ (byId("install-all")),
+  advanced: /** @type {HTMLInputElement} */ (byId("advanced")),
+  cantRun: byId("cant-run"),
   filter: byId("catalogue-filter"),
   nodes: byId("nodes"),
   problems: byId("node-problems"),
@@ -52,9 +62,14 @@ const ui = {
  * @type {{ ready: boolean, manifests: Map<string, Manifest>, graphs: GraphSummary[], name: string,
  *   graph: Graph | null, run: import("./run-view.js").RunState, jobs: Record<string, Job>,
  *   waits: Record<string, string>, connecting: { ref: string, side: string, graph: Connection[], add: Connection[] } | null,
- *   problems: Record<string, string[]>, upto: string[] | undefined, notice: import("./run-view.js").Line | null }}
+ *   problems: Record<string, string[]>, upto: string[] | undefined, notice: import("./run-view.js").Line | null,
+ *   needs: import("./needs-view.js").Needs | null, install: import("./install-all.js").InstallRun,
+ *   cardCount: number | undefined }}
  * `upto`: the steps the last run was for, which Run again asks for again; none for the whole graph.
  * `notice`: what the bar says until the person acts again (a refusal, or what their action did).
+ * `needs`: what the graph needs and lacks (graph.needs), asked again as it changes; `install`: the
+ * "Install everything" press, busy from the moment it is pressed; `cardCount`: the machine's
+ * graphics cards, once known.
  */
 const state = {
   ready: false,
@@ -70,6 +85,9 @@ const state = {
   problems: {},
   upto: undefined,
   notice: null,
+  needs: null,
+  install: newInstall(),
+  cardCount: undefined,
 };
 
 /**
@@ -97,12 +115,42 @@ function say(element, state, text) {
 
 /**
  * Say something in the bar that stays until the person's next action: no run's event, timer or
- * other run's update takes it away (`acted` does).
- * @param {string} kind its `data-state` @param {string} text
+ * other run's update takes it away (`acted` does). A `success` notice, of what an action did,
+ * gives way to a run's end line too (spec 028, requirement 8); a refusal or a warning does not.
+ * @param {string} kind its `data-state` @param {string} text @param {boolean} [success]
  */
-function tell(kind, text) {
-  state.notice = { state: kind, text };
+function tell(kind, text, success = false) {
+  state.notice = success ? { state: kind, text, success } : { state: kind, text };
   say(ui.runStatus, kind, text);
+}
+
+/**
+ * A button that can be pressed, or one that cannot and says why (spec 028, requirement 3): it is
+ * marked aria-disabled, not disabled, so the keyboard still reaches it and its tooltip, which is
+ * its description; a press of it is refused before any handler hears it.
+ * @param {HTMLButtonElement} button @param {string | null} why
+ * @param {HTMLElement | null} [tip] its tooltip: by default the one in the page with its id
+ */
+function available(button, why, tip = document.getElementById(`${button.id}-why`)) {
+  button.disabled = false;
+  if (why) button.setAttribute("aria-disabled", "true");
+  else button.removeAttribute("aria-disabled");
+  if (tip) {
+    if (tip.textContent !== (why ?? "")) tip.textContent = why ?? "";
+    if (why) button.setAttribute("aria-describedby", tip.id);
+    else button.removeAttribute("aria-describedby");
+  }
+}
+
+/**
+ * A button drawn with its tooltip beside it, as `available` keeps them.
+ * @param {HTMLButtonElement} button with an id @param {string | null} why
+ */
+function withTip(button, why) {
+  const tip = h("span", { className: "tip", id: `${button.id}-why`, role: "tooltip" });
+  const wrapped = h("span", { className: "has-tip" }, button, tip);
+  available(button, why, tip); // this tip, not one by its id: that is the last drawing's, or none yet
+  return wrapped;
 }
 
 /**
@@ -161,6 +209,78 @@ function edit(graph) {
   state.graph = graph;
   state.connecting = null;
   render();
+  askNeeds();
+}
+
+/** The last graph.needs asked; an older answer that comes later is not drawn. */
+let needsAsked = 0;
+
+/** Ask what the graph needs and lacks, and draw it when the answer is still for this graph. */
+async function askNeeds() {
+  const graph = state.graph;
+  const mine = ++needsAsked;
+  // What the last graph needed is not this one's: no size or refusal is shown from it meanwhile.
+  state.needs = null;
+  if (!graph || !state.ready) return;
+  const needs = await api.request("graph.needs", { graph: forEngine(graph) }).catch(() => null);
+  if (mine !== needsAsked || !needs || typeof needs !== "object" || "stopped" in needs) return;
+  state.needs = /** @type {import("./needs-view.js").Needs} */ (needs);
+  renderBar();
+  renderRun();
+}
+
+/** Whether a run this page follows is using a runtime now. @param {string} runtime */
+function runtimeInUse(runtime) {
+  return Object.keys(state.graph?.nodes ?? {}).some((step) => held(state.run, step) && String(manifestOf(step)?.run?.runtime ?? "") === runtime);
+}
+
+/** Whether an install or download this page started is going. */
+const jobGoing = () => Object.values(state.jobs).some((job) => job.state === "running");
+
+/** What one step of "Install everything" asks the engine to start. */
+function installIo() {
+  return {
+    read: () => ask("graph.needs", { graph: forEngine(/** @type {Graph} */ (state.graph)) }).catch(() => null),
+    refusal: (/** @type {import("./needs-view.js").Needs} */ needs) => installAllWhy(needs, runtimeInUse, jobGoing()) ?? refusalOf(needs),
+    steps: plannedSteps,
+    going: jobGoing,
+    got: (/** @type {import("./needs-view.js").Needs} */ needs) => { state.needs = needs; },
+    notice: (/** @type {string} */ text) => tell("warn", text),
+    draw: () => renderBar(),
+    start: beginStep,
+  };
+}
+
+/**
+ * "Install everything this graph needs": busy from the press, then what it needs, asked again now;
+ * refused, before anything starts, when the drive is too short or a runtime cannot be installed
+ * here; else each install and download, one after another (spec 028, requirement 5).
+ */
+async function installEverything() {
+  if (!state.graph) return;
+  await pressInstallAll(state.install, installIo());
+  // A refusal, or a step that did not start: the button's own label is back, and the failure
+  // sits in the status line beside it. ask() has already said a failure it caught.
+  if (state.install.failure) tell("failed", state.install.failure);
+}
+
+/**
+ * Start one queued step. "failed" clears the queue; "already" starts the next at once.
+ * @param {import("./install-all.js").Step} next
+ * @returns {Promise<"started" | "already" | "failed">}
+ */
+async function beginStep(next) {
+  const steps = state.needs?.items.find((item) => item.kind === next.kind && item.id === next.id)?.steps ?? [];
+  if (next.kind === "runtime") {
+    const started = await ask("runtimes.install", { runtime: next.id }).catch(() => null);
+    if (!started) return "failed";
+    for (const step of steps) state.waits[step] = `runtime:${next.id}`;
+    return started.already ? "already" : "started";
+  }
+  const started = await ask("models.download", { node: next.id, ...(next.checkpoint ? { checkpoints: [next.checkpoint] } : {}) }).catch(() => null);
+  if (!started) return "failed";
+  for (const step of steps) state.waits[step] = `files:${started.job}`;
+  return "started";
 }
 
 async function listGraphs() {
@@ -194,6 +314,7 @@ async function openNamed(name) {
 }
 
 function newGraph() {
+  state.notice = null;
   state.name = "untitled";
   ui.name.value = state.name;
   state.run = cleared(state.run);
@@ -219,7 +340,7 @@ async function save() {
   if (!saved) return;
   state.name = saved.name;
   state.graph = openGraph(graph);
-  tell("ready", `Saved as ${saved.name}.`);
+  tell("ready", `Saved as ${saved.name}.`, true);
   await listGraphs();
 }
 
@@ -280,7 +401,7 @@ function again(step) {
 async function stop() {
   state.run = stopping(state.run);
   renderBar();
-  ui.stop.disabled = true;
+  available(ui.stop, "The runs are stopping.");
   await ask("run.stop", {}).catch(() => {});
 }
 
@@ -292,14 +413,19 @@ async function act(step, offer) {
   const manifest = manifestOf(step);
   if (offer.action === "retry") return again(step);
   if (!manifest) return;
+  const need = needOf(state.needs, step, offer.action === "install" ? "runtime" : "files");
+  const refusal = itemRefusal(need);
+  if (refusal) return tell("failed", refusal);
   if (offer.action === "install") {
     const runtime = String(manifest.run?.runtime ?? "");
+    if (runtimeInUse(runtime)) return tell("failed", inUseText("install"));
     const started = await ask("runtimes.install", { runtime }).catch(() => null);
     if (!started) return;
     state.waits[step] = `runtime:${runtime}`;
     if (started.already) state.jobs = { ...state.jobs, [`runtime:${runtime}`]: { kind: "runtime", id: runtime, state: "done", text: "Installed", done: null, total: null } };
   } else if (offer.action === "download") {
-    const started = await ask("models.download", { node: manifest.id }).catch(() => null);
+    const checkpoint = need?.checkpoint;
+    const started = await ask("models.download", { node: manifest.id, ...(checkpoint ? { checkpoints: [checkpoint] } : {}) }).catch(() => null);
     if (!started) return;
     state.waits[step] = `files:${started.job}`;
   }
@@ -328,12 +454,14 @@ function renderCatalogue() {
   for (const [category, list] of [...byCategory].sort(([a], [b]) => a.localeCompare(b))) {
     fragment.append(h("h3", { className: "category" }, category));
     for (const node of list.sort((a, b) => a.title.localeCompare(b.title))) {
-      const ports = (/** @type {"inputs" | "outputs"} */ side) => portsOf(node, side).map((p) => `${p.name}: ${p.type}`).join(", ") || "none";
+      const ports = (/** @type {"inputs" | "outputs"} */ side) => portsOf(node, side).map((p) => `${p.name}: ${typeName(p.type)}`).join(", ") || "none";
+      const full = (/** @type {"inputs" | "outputs"} */ side) => portsOf(node, side).map((p) => `${p.name}: ${p.type}`).join(", ") || "none";
       const ways = fits.get(node.id) ?? [];
       fragment.append(h("div", { className: "node", title: node.summary ?? "" },
         h("div", { className: "title" }, node.title),
-        h("div", { className: "ports" }, `in  ${ports("inputs")}`),
-        h("div", { className: "ports" }, `out ${ports("outputs")}`),
+        h("div", { className: "ports", title: full("inputs") }, `in  ${ports("inputs")}`),
+        h("div", { className: "ports", title: full("outputs") }, `out ${ports("outputs")}`),
+        h("div", { className: "id technical" }, node.id),
         ...(connecting
           ? ways.map((way) => h("button", { type: "button", onclick: () => addAndConnect(node, way) },
             `Add, ${way.port}${way.converter ? ` via ${way.converter}` : ""}`))
@@ -428,7 +556,7 @@ function renderForm(step, manifest) {
         onchange: (/** @type {Event & { target: HTMLInputElement }} */ e) => apply(e.target.checked) });
     } else if (control.control === "select") {
       input = h("select", { id, "aria-describedby": described, onchange: (/** @type {Event & { target: HTMLSelectElement }} */ e) => apply(e.target.value) },
-        ...control.choices.map((choice) => h("option", { value: choice, selected: choice === control.value }, choice)));
+        ...control.choices.map((choice) => h("option", { value: choice, selected: choice === control.value }, choiceText(control, choice))));
     } else if (control.control === "photo") {
       const id_ = typeof control.value === "string" ? control.value : "";
       const name = id_ ? (files[id_] ?? `a photo (${id_.slice(0, 8)})`) : "none picked";
@@ -475,7 +603,8 @@ function renderPorts(step, manifest) {
     const from = edge ? splitRef(edge.from) : null;
     return h("li", {},
       h("span", { className: "port" }, `${port.name}`), " ",
-      h("span", { className: "type" }, port.type), " ",
+      h("span", { className: "type", title: port.type }, typeName(port.type)), " ",
+      h("span", { className: "type technical" }, port.type), " ",
       h("span", { className: "fed" }, from ? `← ${labelOf(from[0])}.${from[1]}` : port.optional ? "← nothing (optional)" : "← nothing yet"),
       h("button", { type: "button", "aria-label": `Connect ${ref}`, onclick: () => startConnecting(ref, "input") }, "Connect…"),
       edge ? h("button", { type: "button", "aria-label": `Disconnect ${ref}`, onclick: () => edit(removeEdge(graph, edge)) }, "Disconnect") : null,
@@ -486,7 +615,8 @@ function renderPorts(step, manifest) {
     const id = `show-${ref}`;
     return h("li", {},
       h("span", { className: "port" }, port.name), " ",
-      h("span", { className: "type" }, port.type), " ",
+      h("span", { className: "type", title: port.type }, typeName(port.type)), " ",
+      h("span", { className: "type technical" }, port.type), " ",
       h("input", { type: "checkbox", id, checked: isShown(graph, step, port.name),
         onchange: (/** @type {Event & { target: HTMLInputElement }} */ e) => { edit(showPane(graph, step, port.name, e.target.checked)); focusLater(id); } }),
       h("label", { for: id }, "Show"),
@@ -510,11 +640,11 @@ function fitText(card) {
   if (!fit) return null;
   const where = [fit.device, fit.precision].filter(Boolean).join(", ");
   const changes = fit.changes.map((c) => c.why).filter(Boolean);
-  const warning = fit.warning ? String(fit.warning.message ?? fit.warning.kind ?? "") : "";
+  const warning = slowText(fit.warning);
   return h("div", { className: "fit" },
     `Fit: ${where || fit.outcome}`,
     changes.length ? h("div", {}, `Changed: ${changes.join("; ")}`) : null,
-    warning ? h("div", { className: "warn" }, `Warning: ${warning}`) : null,
+    warning ? h("div", { className: "warn" }, warning) : null,
     fit.message && fit.outcome !== "fits" ? h("div", {}, fit.message) : null);
 }
 
@@ -543,7 +673,7 @@ function queuedText(step, queued) {
   const other = behind.run !== state.run.owner[step] ? " (another run)" : "";
   const ahead = `${labelOf(behind.step)}${item}${other}`;
   if (queued.device === undefined) return `Queued: ${ahead} is making the same result`;
-  return `Queued for ${slotText(queued)}, behind ${ahead}`;
+  return `Queued for ${slotText(queued, state.cardCount)}, behind ${ahead}`;
 }
 
 /** A step's run state, its offer and its job. @param {string} step */
@@ -555,7 +685,8 @@ function renderStatus(step) {
   if (card) {
     let line = card.phase === "queued" && card.queued ? queuedText(step, card.queued) : (PHASES[card.phase] ?? card.phase);
     if (card.phase === "done" && card.seconds !== undefined) line += ` in ${card.seconds.toFixed(1)} s`;
-    if (card.phase === "done" && card.peak_vram_mb) line += `, ${Math.round(card.peak_vram_mb)} MB on the card at most`;
+    const peak = peakText(card.peak_vram_mb);
+    if (card.phase === "done" && peak) line += `, ${peak}`;
     children.push(h("div", { className: "phase" }, line));
     const count = itemsText(card);
     if (count) children.push(h("div", { className: "items" }, count));
@@ -607,8 +738,15 @@ function offerNow(step, card, job) {
     return h("div", { className: "hint" }, offer.for === "runtime" ? "Waiting for its runtime's install to end." : "Waiting for its files' download to end.");
   }
   const words = { install: "Install", download: "Download", retry: "Run again" }[offer.action];
-  const what = offer.action === "install" ? ` ${String(manifestOf(step)?.run?.runtime ?? "")}` : "";
-  return h("button", { type: "button", className: "primary", "aria-label": `${words}${what} for ${labelOf(step)}`, onclick: () => act(step, offer) }, words);
+  if (offer.action === "retry") return h("button", { type: "button", className: "primary", "aria-label": `Run again: ${labelOf(step)}`, onclick: () => act(step, offer) }, words);
+  // Its size, by title, and why it cannot be pressed now (spec 028): never the runtime's id.
+  const need = needOf(state.needs, step, offer.action === "install" ? "runtime" : "files");
+  const what = need ? need.title.replace(/^The /, "the ") : offer.action === "install" ? "its runtime" : "its files";
+  const runtime = String(manifestOf(step)?.run?.runtime ?? "");
+  const why = offer.action === "install" && runtimeInUse(runtime) ? inUseText("install") : jobGoing() ? "An install or a download is going; wait for it to end." : null;
+  const button = /** @type {HTMLButtonElement} */ (h("button", { type: "button", className: "primary", id: `offer-${step}`,
+    "aria-label": `${offerLabel(words, need)}: ${what}, for ${labelOf(step)}`, onclick: () => act(step, offer) }, offerLabel(words, need)));
+  return withTip(button, why);
 }
 
 function renderCards() {
@@ -628,9 +766,9 @@ function renderCards() {
       dataset: { step, phase: card?.phase ?? "idle" } },
     h("header", {},
       h("h3", { id: headingId }, labelOf(step)),
-      h("span", { className: "id" }, row.node),
-      h("button", { type: "button", className: "run-to", "aria-label": `Run to here: ${labelOf(step)}`,
-        disabled: !canRun(), onclick: () => run([step]) }, "Run to here"),
+      h("span", { className: "id technical" }, row.node),
+      withTip(/** @type {HTMLButtonElement} */ (h("button", { type: "button", className: "run-to", id: `run-to-${step}`,
+        "aria-label": `Run to here: ${labelOf(step)}`, onclick: () => run([step]) }, "Run to here")), startWhy()),
       h("button", { type: "button", "aria-label": `Remove ${labelOf(step)}`, onclick: () => remove(step) }, "Remove")),
     manifest ? renderPorts(step, manifest) : h("p", { className: "problem" }, `No node ${row.node} is installed.`),
     manifest ? renderForm(step, manifest) : null,
@@ -748,18 +886,54 @@ function renderItems(nav, pane, index, count) {
  * Whether Run, or a card's Run to here, may be pressed now: the engine is ready and a graph is
  * open. A run may be going: the new one's steps wait their turn for their devices (spec 023).
  */
-function canRun() {
-  return state.ready && Boolean(state.graph);
+function startWhy() {
+  if (!state.ready) return "The engine is starting.";
+  if (!state.graph) return "Open a graph, or press New.";
+  return null;
+}
+
+/** What keeps the whole graph from running, by the labels its cards show (spec 028). */
+const blockers = () => (state.graph ? cannotRun((node) => state.manifests.get(node), state.graph, labelOf) : []);
+
+/** Why Run cannot be pressed now, or null. */
+function runWhy() {
+  const why = startWhy();
+  if (why) return why;
+  if (Object.keys(state.graph?.nodes ?? {}).length === 0) return "Add a node from the catalogue first.";
+  const first = blockers()[0];
+  return first ? `${first.text} ${first.where}` : null;
+}
+
+/**
+ * The can't-run banner: each thing the graph lacks, with a link to the card that mends it. Drawn
+ * again only when it changes, so its live region speaks once, and it stays until it is mended.
+ */
+function renderCantRun() {
+  const found = state.ready ? blockers() : [];
+  const sig = found.map((b) => `${b.text} ${b.where}`).join("\n");
+  if (ui.cantRun.dataset.sig === sig) return;
+  ui.cantRun.dataset.sig = sig;
+  ui.cantRun.replaceChildren(...found.map((b) => h("p", { className: "blocker" }, `${b.text} `,
+    h("button", { type: "button", className: "link", onclick: () => (document.getElementById(`ctl-${b.step}-${b.control}`) ?? document.getElementById(`card-${b.step}`))?.focus() }, b.where))));
 }
 
 function renderBar() {
   const running = going(state.run);
-  for (const control of [ui.pick, ui.fresh, ui.name, ui.save]) control.disabled = !state.ready;
-  ui.run.disabled = !canRun();
-  for (const button of ui.cards.querySelectorAll("button.run-to")) /** @type {HTMLButtonElement} */ (button).disabled = !canRun();
-  ui.stop.disabled = !running;
+  ui.pick.disabled = !state.ready;
+  ui.name.disabled = !state.ready;
+  available(ui.fresh, state.ready ? null : "The engine is starting.");
+  available(ui.save, startWhy());
+  available(ui.run, runWhy());
+  for (const button of ui.cards.querySelectorAll("button.run-to")) {
+    available(/** @type {HTMLButtonElement} */ (button), startWhy(), /** @type {HTMLElement | null} */ (button.nextElementSibling));
+  }
+  available(ui.stop, running ? null : "No run is going.");
   ui.stop.textContent = stopLabel(state.run);
-  ui.save.disabled = !state.ready || !state.graph;
+  // Busy from the press: "Installing…", aria-disabled, and still focused (not disabled).
+  const face = installAllFace(state.install, installAllLabel(state.needs));
+  ui.installAll.textContent = face.text;
+  available(ui.installAll, face.why ?? installAllWhy(state.ready && state.graph ? state.needs : null, runtimeInUse, jobGoing()));
+  renderCantRun();
   const line = statusLine(state.run, state.notice);
   say(ui.runStatus, line?.state ?? "", line?.text ?? "");
 }
@@ -807,6 +981,11 @@ async function ready(hello) {
   if (state.graphs.length) await openNamed(state.graphs[0].name);
   else newGraph();
   render();
+  // How many graphics cards the machine has, so a queued card says "the card" on a machine with one.
+  ask("runtimes.list").then((listed) => {
+    const gpus = /** @type {{ gpus?: unknown[] } | undefined} */ (listed?.profile)?.gpus;
+    state.cardCount = Array.isArray(gpus) ? gpus.length : undefined;
+  }, () => {});
 }
 
 /** @param {Event} event */
@@ -825,8 +1004,24 @@ function onEvent(event) {
   const jobs = jobView(state.jobs, event);
   const runState = runView(state.run, event);
   if (jobs === state.jobs && runState === state.run) return;
+  // The installs and downloads this event ended, and how: only theirs stop "Install everything".
+  const ended = Object.keys(jobs).filter((key) => jobs[key].state !== "running" && state.jobs[key]?.state === "running");
   state.jobs = jobs;
   state.run = runState;
+  if (RUN_ENDS.has(event.event)) state.notice = afterRunEnd(state.notice);
+  if (ended.length) {
+    // An install or download ended: the next "Install everything" queued starts, unless this one
+    // failed or was stopped, which its card says; and what the graph needs is asked again.
+    const bad = ended.find((key) => jobs[key].state === "failed" || jobs[key].state === "stopped");
+    if (bad && installStepEnded(state.install, jobs[bad].state, jobs[bad].text)) {
+      // The queue is cleared and the button's label comes back; the failure sits beside it.
+      tell("failed", state.install.failure ?? jobs[bad].text);
+      renderBar();
+    } else {
+      advanceInstall(state.install, installIo()).catch(() => {});
+    }
+    askNeeds();
+  }
   // However many events arrive (a for each over 200 items says several each), the page is drawn
   // at most once a frame.
   if (!redrawing) {
@@ -854,11 +1049,22 @@ ui.pick.addEventListener("change", () => {
 ui.fresh.addEventListener("click", newGraph);
 ui.run.addEventListener("click", () => run());
 ui.stop.addEventListener("click", () => stop());
+ui.installAll.addEventListener("click", () => { installEverything().catch(() => {}); });
+ui.advanced.addEventListener("change", () => document.body.classList.toggle("advanced", ui.advanced.checked));
+// A press of a button that cannot be pressed now is refused before anything hears it, the bar
+// included: its tooltip already says why.
+document.addEventListener("click", (event) => {
+  if (event.target instanceof Element && event.target.closest('[aria-disabled="true"]')) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}, true);
 // The person's actions, heard before their own handlers: each ends what the bar was telling them.
 document.addEventListener("click", (event) => {
   if (event.target instanceof Element && event.target.closest("button")) acted();
 }, true);
 for (const kind of ["change", "submit"]) document.addEventListener(kind, acted, true);
+document.addEventListener("keydown", (event) => { if (isShortcut(event)) acted(); }, true);
 
 api.onEvent(onEvent);
 

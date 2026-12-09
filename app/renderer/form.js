@@ -4,13 +4,15 @@
 // person set it. The page draws the controls (main.js); a test reads them without a browser.
 
 import { isSet } from "./graph-model.js";
+import { joinAnd } from "./words.js";
 
 /** @typedef {import("../protocol.js").Page.Manifest} Manifest */
 /** @typedef {import("./graph-model.js").Graph} Graph */
 /**
  * @typedef {{ name: string, type: string, control: "number" | "checkbox" | "select" | "text" | "photo" | "json" | "unknown",
  *   label: string, doc: string, min: number | null, max: number | null, step: number | "any" | null,
- *   choices: string[], default: unknown, value: unknown, set: boolean }} Control
+ *   choices: string[], choiceLabels: Record<string, string>, default: unknown, value: unknown, set: boolean }} Control
+ *   `choiceLabels`: a choice as a person reads it, where its manifest names it ("Base+" for base_plus)
  */
 
 /** The control each param type is drawn with. */
@@ -23,6 +25,13 @@ const CONTROLS = /** @type {const} */ ({
   file: "photo",
   json: "json", // a text area holding JSON, the keyboard's way into any structured value (spec 020)
 });
+
+/** @param {unknown} value @returns {Record<string, string>} */
+const labelsOf = (value) => (value !== null && typeof value === "object" && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, String(v)])) : {});
+
+/** A choice as a person reads it. @param {Control} control @param {string} choice */
+export const choiceText = (control, choice) => control.choiceLabels[choice] ?? choice;
 
 /** @param {unknown} value @returns {number | null} */
 const bound = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
@@ -48,6 +57,7 @@ export function formModel(manifest, graph, step) {
       max: bound(row.max),
       step: type === "int" ? 1 : type === "float" ? "any" : null,
       choices: Array.isArray(row.choices) ? row.choices.map(String) : [],
+      choiceLabels: labelsOf(row.choice_labels),
       default: row.default ?? null,
       value: set ? given[name] : (row.default ?? null),
       set,
@@ -86,7 +96,40 @@ export function readControl(control, input) {
     return { value }; // its shape is the engine's to check (oneframe/ports.py), on Run
   }
   if (control.control === "select" && !control.choices.includes(text)) {
-    return { problem: `${control.label} is one of ${control.choices.join(", ")}.` };
+    return { problem: `${control.label} is one of ${joinAnd(control.choices.map((c) => choiceText(control, c)), "or")}.` };
   }
   return { value: text };
+}
+
+/**
+ * @typedef {{ step: string, control: string, text: string, where: string }} Blocker what keeps a
+ *   graph from running: `text` what is missing, by the label the card shows ("Photo still needs a
+ *   file."); `where` where to mend it ("Pick one on the Photo card."); `control` the param's name
+ */
+
+/**
+ * What keeps the graph from running that the page sees at once, before the engine is asked
+ * (spec 028, requirement 4): each param with no value and no default. The engine's plan checks
+ * the rest when Run is pressed, and says it in the same words (graph.py).
+ * @param {(node: string) => Manifest | undefined} manifestOf
+ * @param {Graph} graph @param {(step: string) => string} cardOf a step's card, as its heading reads
+ * @returns {Blocker[]}
+ */
+export function cannotRun(manifestOf, graph, cardOf) {
+  /** @type {Blocker[]} */
+  const found = [];
+  for (const [step, row] of Object.entries(graph.nodes)) {
+    const manifest = manifestOf(row.node);
+    if (!manifest) continue;
+    for (const control of formModel(manifest, graph, step)) {
+      if (control.value !== null && control.value !== undefined) continue;
+      const file = control.type === "file";
+      found.push({
+        step, control: control.name,
+        text: `${control.label} still needs ${file ? "a file" : "a value"}.`,
+        where: `${file ? "Pick one" : "Set it"} on the ${cardOf(step)} card.`,
+      });
+    }
+  }
+  return found;
 }

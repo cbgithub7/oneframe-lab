@@ -18,7 +18,7 @@ import { answer, forPage } from "./door.js";
 import { EngineClient, EngineError } from "./engine.js";
 import { appFailure } from "./failures.js";
 import { RotatingLog } from "./log.js";
-import { REPO_ROOT, engineCommand, findUv, layout } from "./paths.js";
+import { REPO_ROOT, engineCommand, findUv, layout, uvMissing } from "./paths.js";
 import { VALUE_SCHEME, carrierMimes, valueHandler } from "./values.js";
 
 // The page as npm run page:build bundles it (scripts/page-build.js), never app/renderer/ itself.
@@ -86,7 +86,8 @@ async function pickPhoto() {
 async function startEngine() {
   const uv = findUv();
   if (!uv) {
-    down = appFailure("no_uv", "uv was not found.", "Install uv, or set ONEFRAME_UV to its path.");
+    const { message, next } = uvMissing();
+    down = appFailure("no_uv", message, next);
     send({ event: "engine.failed", ...down });
     return;
   }

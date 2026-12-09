@@ -8,7 +8,7 @@ holds it; "review" means nothing automatic does yet.
 **Start here:** [docs/handoff.md](docs/handoff.md) (state, decisions, what is next), then the spec
 you are working on in `specs/`. Read [docs/architecture.md](docs/architecture.md) before changing
 anything structural, and [docs/nodes.md](docs/nodes.md) before adding a node. The commands are in
-the [README](README.md#commands).
+[docs/development.md](docs/development.md#commands); the README is the person's first-run guide.
 
 ## How work is done
 
