@@ -11,5 +11,5 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
 - [x] 4. **Remove and in-use**: removing a checkpoint removes only its view; a view a run reads
   is not rebuilt. AC5, AC6.
 - [x] 5. **Offline load** from the view in a tiny test library. AC7.
-- [ ] 6. **Docs and the end.** architecture.md, the handoff; `collected.txt`; the full checks;
+- [x] 6. **Docs and the end.** architecture.md, the handoff; `collected.txt`; the full checks;
   `/code-review`.

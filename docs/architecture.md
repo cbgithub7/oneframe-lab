@@ -205,12 +205,12 @@ device, and is answered from the cache. A wait watches its run's stop. `run.stop
 run; without `run`, every run and every run still queued, and its answer lists the `runs` it
 stops. A runtime any run uses is neither installed over nor removed, the files and views any run
 reads stay listed, and the engine's close stops them all. A run that needs a view at another
-commit than one a live run reads waits for that run, watching its own stop, before it moves it. On the page, Run and Run to here stay enabled while
-a run goes; each card shows the newest run that named its step, so an older run's late events do
-not overwrite it (a run's place among them is the order Run was pressed, so a late `run.start`
-of an older run takes nothing back); a queued card says what it waits for and behind what; Stop
-stops every run, and reads "Stop all" while more than one goes. A refusal stays in the bar until
-the person's next action.
+commit than one a live run reads waits for that run, watching its own stop, before it moves it.
+On the page, Run and Run to here stay enabled while a run goes; each card shows the newest run
+that named its step, so an older run's late events do not overwrite it (a run's place among them
+is the order Run was pressed, so a late `run.start` of an older run takes nothing back); a queued
+card says what it waits for and behind what; Stop stops every run, and reads "Stop all" while
+more than one goes. A refusal stays in the bar until the person's next action.
 
 `run.start` → per node: `node.cached` (the result at its own values), or `node.fit` (the device,
 precision, changes, needs, budgets and any warning: `slow`, `tried_anyway`, `unknown`) then
