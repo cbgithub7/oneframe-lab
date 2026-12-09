@@ -41,26 +41,26 @@ during a run" and "one data root".
 
 ## Acceptance criteria
 
-- [ ] AC1: `test_a_view_has_the_hub_layout` (`test_model_files.py`): for a test node with three
+- [x] AC1: `test_a_view_has_the_hub_layout` (`test_model_files.py`): for a test node with three
   files in two subfolders, the view has `snapshots/<commit>/<paths>` and `refs/main` holding
   the commit.
-- [ ] AC2: `test_a_view_costs_no_second_copy_where_links_work` (`test_model_files.py`): the
+- [x] AC2: `test_a_view_costs_no_second_copy_where_links_work` (`test_model_files.py`): the
   view's files are hard links of the store's (same inode), and a fallback case copies where
   links are refused.
-- [ ] AC3: `test_snapshot_and_revision_reach_a_node` (`test_model_nodes.py`): a test node's
+- [x] AC3: `test_snapshot_and_revision_reach_a_node` (`test_model_nodes.py`): a test node's
   `load` gets the folder and the commit through `ctx`.
-- [ ] AC4: `test_pin_expands_a_repo_folder_and_reports_code` (`test_model_pin.py`): given a
+- [x] AC4: `test_pin_expands_a_repo_folder_and_reports_code` (`test_model_pin.py`): given a
   fake hub listing, `models:pin` writes one pin per file with size, sha256 and `gated`, and
   lists the `.py` files.
-- [ ] AC5: `test_removing_a_checkpoint_removes_its_view_only` (`test_model_files.py`): the
+- [x] AC5: `test_removing_a_checkpoint_removes_its_view_only` (`test_model_files.py`): the
   view and its links are gone, the other checkpoints' views and the person's own files
   untouched.
-- [ ] AC6: `test_a_view_a_run_reads_is_not_rebuilt` (`test_model_runs.py`): while a run lists
+- [x] AC6: `test_a_view_a_run_reads_is_not_rebuilt` (`test_model_runs.py`): while a run lists
   it as read, a repin leaves it in place and the rebuild waits.
-- [ ] AC7: `test_an_offline_library_loads_from_the_view` (`test_model_nodes.py`, in a runtime
+- [x] AC7: `test_an_offline_library_loads_from_the_view` (`test_model_nodes.py`, in a runtime
   with a tiny hub-layout library, no network): the test library finds its config and weights
   through the snapshot and `refs/main`, with `HF_HUB_OFFLINE` set.
-- [ ] AC8: `test_the_data_roots_layout_names_the_view` (`test_layout.py`, `test_footprint.py`):
+- [x] AC8: `test_the_data_roots_layout_names_the_view` (`test_layout.py`, `test_footprint.py`):
   `layout.py`, `app/main/paths.js` and `contracts/layout.json` agree on the view's path, and
   nothing is written outside the root.
 
