@@ -83,7 +83,7 @@ from oneframe.memory.model import PRECISION_PARAM
 from oneframe.memory.settings import Settings
 from oneframe.models.runs import FilesMissing, check_files, checkpoints_for, reading, views_in_use, views_of
 from oneframe.models.schema import FileSpec
-from oneframe.models.store import Snapshot, Store
+from oneframe.models.store import Snapshot, Store, StoreRefused
 from oneframe.node import Emit, Value
 from oneframe.node.devices import CPU, CUDA
 from oneframe.node.job import Done, Job
@@ -334,7 +334,7 @@ class Scheduler:
                 result.error = result.error or error
                 ending = ending or error
                 continue
-            except (NodeError, RuntimeMissing, ContractError, FilesMissing) as exc:
+            except (NodeError, RuntimeMissing, ContractError, FilesMissing, StoreRefused) as exc:
                 error = exc.to_json(
                     step=step.id, node=step.manifest.id, detail=getattr(exc, "detail", ""), **state.item
                 )
@@ -512,12 +512,21 @@ class Scheduler:
     ) -> dict[str, Snapshot]:
         """These files' repository folders, laid out in the node's runtime's view (spec 027): each
         folder's snapshot by its name. A view at another commit that a run in any process still
-        reads is waited for, and a Stop ends the wait."""
+        reads is waited for, and a Stop ends the wait. A view the system will not let be laid out
+        (a full drive taking a copy, a file held open) fails this step, kind `store`, never the run."""
         folders = [spec for spec in specs if spec.folder is not None]
         if not folders or self.store is None or manifest.run.where != "runtime":
             return {}
-        layout = self.store.layout
-        return self.store.lay_out(str(manifest.run.runtime), folders, lambda: views_in_use(layout), run.stop)
+        layout, runtime = self.store.layout, str(manifest.run.runtime)
+        try:
+            return self.store.lay_out(runtime, folders, lambda: views_in_use(layout), run.stop)
+        except OSError as exc:
+            raise StoreRefused(
+                f"The model store could not lay out {manifest.id}'s repository folders in the {runtime} "
+                f"runtime's view ({exc}).",
+                "os_refused",
+                "Free space on the store's drive, or close any program using its files, then run again.",
+            ) from exc
 
     def _tries(self, run: _RunState, state: _StepState) -> tuple[dict[str, Held], dict[str, Any]]:
         """A fitted step's attempts, holding its slot: the first, and one retry after running out

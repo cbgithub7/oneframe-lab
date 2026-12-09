@@ -113,12 +113,20 @@ copy fallback is a unit case). No hardware step.
 - The view has its own lock, `views`, apart from the store's, so a run laying out a view never
   waits on a download; a remove takes both, store first.
 - A copy is recognised as already laid out by its size and modification time (a copy keeps the
-  blob's), a link by its inode; anything else is replaced.
+  blob's), a link by its inode; anything else is replaced. Deleting a stored file also hashes a
+  copy that matches so (`/code-review`): two files of one size can share a time on FAT32.
+- A view the system will not lay out (a full drive taking a copy, a file held open) fails its
+  step, kind `store`, `os_refused`, and a view entry it will not delete refuses the remove so,
+  keeping the stored file read-only (`/code-review`): never an engine bug.
+- A remove takes a checkpoint's folders out of the views under the store's lock, after its files,
+  and leaves whole a runtime's view a run lists by then (`/code-review`: checked under the views
+  lock, which a run's lay-out takes too).
+- The pin's tree listing refuses a next page it has already read (`/code-review`).
 - On Windows, a hard link's read-only flag is the blob's, so deleting a link clears and restores
   it on the blob: the store's files stay read-only.
 - Removing a checkpoint unlinks its files from every runtime's view, the files kept for another
   checkpoint included, unless another node or checkpoint still reads that repository at that
-  commit: a view is a whole snapshot or nothing.
+  commit (a folder row both checkpoints read stays): a view is a whole snapshot or nothing.
 - A run that must wait for a view says nothing new (the spec changes no protocol); it waits
   inside its step, watching Stop, as a queued step does.
 - The pin refuses a folder it cannot lay out with kind `download` and no reason (no declared

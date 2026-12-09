@@ -500,17 +500,23 @@ class Store:
     def _remove_snapshot(self, folder: Path) -> None:
         """A snapshot at another commit, gone with every file in it."""
         self._unlink_entries([p for p in folder.rglob("*") if p.is_file() or p.is_symlink()])
-        shutil.rmtree(folder)  # only its folders are left
+        files.remove_tree(folder)  # only its folders are left
         _prune(folder.parent, self.layout.views)
 
-    def unview(self, repo: str, commit: str, paths: Iterable[str]) -> None:
+    def unview(self, repo: str, commit: str, paths: Iterable[str], in_use: Callable[[], set[str]]) -> None:
         """These paths of a repository's snapshot at `commit`, gone from every runtime's view, and
         the folders left empty with them: what removing a checkpoint takes of a file it keeps for
-        another (catalog.py), since a view never outlives what pins it."""
+        another (catalog.py), since a view never outlives what pins it. A runtime's view that a run
+        in any process lists as read (`in_use`, asked under the views lock, which a run's lay-out
+        takes too) is left whole: the files kept are still the store's."""
         if not self.layout.views.is_dir():
             return
+        paths = list(paths)
         with self._views_lock(None, VIEW_LOCK_WAIT_S):
+            read = in_use()
             for runtime in self.layout.views.iterdir():
+                if view_id(runtime.name, repo, commit) in read:
+                    continue
                 snapshot = runtime / repo_folder(repo) / "snapshots" / commit
                 entries = [snapshot.joinpath(*path.split("/")) for path in paths]
                 entries = [e for e in entries if e.is_file() or e.is_symlink()]
@@ -525,7 +531,7 @@ class Store:
             path
             for snapshot in self.layout.views.glob("*/models--*/snapshots/*")
             for path in snapshot.rglob("*")
-            if path.is_file() and _same(blob, path)
+            if path.is_file() and _same(blob, path, hashed=True)
         ]
         self._unlink_entries(entries)
         for path in entries:
@@ -536,23 +542,41 @@ class Store:
         mark belongs to the file, so a link shares it with the store's own: it is cleared to
         delete the link, then set again on the stored file it links."""
         cleared: set[tuple[int, int]] = set()
-        for path in paths:
-            try:
-                path.unlink(missing_ok=True)
-            except PermissionError:
-                info = path.stat()
-                if info.st_nlink > 1:
-                    cleared.add((info.st_dev, info.st_ino))
-                _writable(path)
-                path.unlink(missing_ok=True)
-        if not cleared:
-            return
+        try:
+            for path in paths:
+                try:
+                    _unlink_entry(path, cleared)
+                except OSError as exc:  # held open by another program: a refusal, never a crash
+                    raise StoreRefused(
+                        f"The system refused to delete {path}, a file in a model view ({exc}); the "
+                        "stored file it is was kept.",
+                        "os_refused",
+                        "Close any program using the file, then try again.",
+                    ) from exc
+        finally:
+            if cleared:  # even after a refusal: the store's files stay read-only
+                self._read_only_again(cleared)
+
+    def _read_only_again(self, cleared: set[tuple[int, int]]) -> None:
         for folder in self.layout.blobs.glob("*"):
             for blob in folder.iterdir() if folder.is_dir() else ():
                 with contextlib.suppress(OSError):
                     info = blob.stat()
                     if (info.st_dev, info.st_ino) in cleared:
                         blob.chmod(stat.S_IREAD)
+
+
+def _unlink_entry(path: Path, cleared: set[tuple[int, int]]) -> None:
+    """Delete one view entry. Only Windows refuses a read-only one: its mark is cleared, noting the
+    file it shares with a link first (in `cleared`), so it is set again even if the delete fails."""
+    try:
+        path.unlink(missing_ok=True)
+    except PermissionError:
+        info = path.stat()
+        if info.st_nlink > 1:
+            cleared.add((info.st_dev, info.st_ino))
+        _writable(path)
+        path.unlink(missing_ok=True)
 
 
 def _read_ref(path: Path) -> str | None:
@@ -569,16 +593,24 @@ def _snapshots_but(folder: Path, commit: str) -> list[str]:
         return []
 
 
-def _same(blob: Path, entry: Path) -> bool:
-    """Whether a view entry is this stored file: a hard link of it, or a copy (same size and the
-    modification time copy2 kept)."""
+def _same(blob: Path, entry: Path, hashed: bool = False) -> bool:
+    """Whether a view entry is this stored file: a hard link of it, or a copy (the same size and the
+    modification time copy2 kept). Laying out a snapshot trusts that: within one commit a path's
+    bytes are the pin's. With `hashed`, a copy is also hashed, since two stored files of one size
+    can share a time on the drives that take copies (FAT32 keeps it to 2 s): what deleting a stored
+    file's entries asks, so another's are never taken with them."""
     try:
         one, two = blob.stat(), entry.stat()
     except OSError:
         return False
-    if (one.st_dev, one.st_ino) == (two.st_dev, two.st_ino):
+    if two.st_ino and (one.st_dev, one.st_ino) == (two.st_dev, two.st_ino):
         return True
-    return two.st_nlink == 1 and (one.st_size, one.st_mtime_ns) == (two.st_size, two.st_mtime_ns)
+    if two.st_nlink != 1 or (one.st_size, one.st_mtime_ns) != (two.st_size, two.st_mtime_ns):
+        return False
+    try:
+        return not hashed or sha256_file(entry) == blob.name
+    except OSError:
+        return False
 
 
 def _prune(folder: Path, views: Path) -> None:

@@ -376,10 +376,15 @@ class Connector:
 
     def get_json_pages(self, url: str) -> list[Any]:
         """Every page of a hub API that pages a list (the tree API), joined: each page is asked for
-        as `get_json` asks, the next named by its `Link: <...>; rel="next"`."""
+        as `get_json` asks, the next named by its `Link: <...>; rel="next"`. A next page already
+        read is refused, so a host that links in a circle cannot keep a pin going."""
         found: list[Any] = []
+        asked: set[str] = set()
         following: str | None = url
         while following is not None:
+            if following in asked:
+                raise DownloadFailed(f"{url} named a page it had already given as the next one.")
+            asked.add(following)
             value, following = self._json(following, None)
             if not isinstance(value, list):
                 raise DownloadFailed(f"{url} did not answer a list.")

@@ -6,6 +6,7 @@ one just because it is on disk."""
 from __future__ import annotations
 
 import copy
+import errno
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ from oneframe.files import write_json
 from oneframe.graph import Graph
 from oneframe.layout import Layout
 from oneframe.models import runs
+from oneframe.models import store as store_module
 from oneframe.models.runs import READING, READING_FORMAT, in_use, reading
 from oneframe.models.store import Store
 from oneframe.registry import discover
@@ -555,6 +557,46 @@ def test_a_view_a_run_reads_is_not_rebuilt(
         assert result == {"commit": 2}
     finally:
         scratch.release()
+
+
+def test_a_view_that_cannot_be_laid_out_fails_its_step_not_the_run(
+    tmp_path: Path, make_node: MakeNode, node_root: Path, events: Events, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A drive that takes neither a link nor a copy (full, say) fails the step that reads the folder,
+    kind `store`, and the run ends as a failed run, never as an engine bug."""
+    files = {"config.json": b'{"commit": 1}'}
+    make_node(
+        {
+            "id": "test.view_hold",
+            "version": "1",
+            "title": "Reads its folder",
+            "category": "evaluate",
+            "outputs": {"text": "Text"},
+            "params": {"gate": {"type": "string", "default": ""}},
+            "run": {"where": "runtime", "runtime": "test", "entry": "node.py:run"},
+            "devices": ["cpu"],
+            "files": [hub_folder("tiny", "Org/Tiny-Model", commit_of("full"), files)],
+        },
+        VIEW_HOLD,
+    )
+    data = tmp_path / "data"
+    put(data, *files.values())
+
+    def no_link(source: Path, target: Path) -> None:
+        raise OSError(errno.EXDEV, "the drive cannot link these", str(target))
+
+    def no_space(source: Path, target: Path, **_kw: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device", str(target))
+
+    monkeypatch.setattr(store_module, "hard_link", no_link)
+    monkeypatch.setattr(store_module.shutil, "copy2", no_space)
+    graph = Graph.from_json({"version": 1, "nodes": {"r": {"node": "test.view_hold"}}, "edges": []})
+    result = scheduler(data, node_root).run(graph, events.append)
+    assert result.status == "failed" and result.error is not None
+    failed = failure(events)
+    assert (failed["kind"], failed["reason"], failed["step"]) == ("store", "os_refused", "r"), failed
+    assert "No space left" in failed["message"] and events.of("node.start") == []
+    assert [e["kind"] for e in events.of("run.failed")] == ["store"]
 
 
 def test_a_list_of_what_is_read_that_will_not_go_is_written_empty(

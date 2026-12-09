@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import errno
 import json
+import os
 import stat
 from pathlib import Path
 from typing import Any
@@ -339,3 +340,96 @@ def test_removing_a_checkpoint_removes_its_view_only(
     # The person's own files, untouched.
     assert {path: path.read_bytes() for path in mine} == mine
     assert json.loads((data / "graphs" / "mine.json").read_text(encoding="utf-8")) == {"version": 1}
+
+
+def test_removing_one_checkpoint_keeps_a_folder_another_reads(
+    tmp_path: Path, make_node: MakeNode, node_root: Path
+) -> None:
+    """A folder both checkpoints read stays whole in the view when one of them is removed; and a
+    view a run lists as read is left whole by a remove, which checks it under the views lock."""
+    both = {"config.json": b'{"shared": true}', "weights/model.bin": b"shared " * 300}
+    small = {"weights/model.bin": b"small only " * 200}
+    c_both, c_small = commit_of("both"), commit_of("small only")
+    _checkpointed(
+        make_node,
+        "test.folders",
+        [
+            hub_folder("both", "Org/Both", c_both, both, checkpoints=["small", "large"]),
+            hub_folder("small", "Org/Small", c_small, small, checkpoints=["small"]),
+        ],
+    )
+    data = tmp_path / "data"
+    put(data, *both.values(), *small.values())
+    registry = discover([node_root])
+    manifest: Manifest = registry.get("test.folders")
+    store = Store(data)
+    snapshot = store.lay_out("tiny", manifest.files, set)["both"].path
+    done = remove_node(store, registry, [node_root], manifest, "small", None)
+    assert done["failed"] == [], done["failed"]
+    assert sorted(k["name"] for k in done["kept"]) == ["both/config.json", "both/weights/model.bin"]
+    assert _entries(snapshot) == sorted(both), "the large checkpoint still reads it"
+    assert not (data / "models" / "views" / "tiny" / "models--Org--Small").exists()
+
+    # A run lists the view as read: a remove leaves it whole; once it is not, the paths go.
+    read = {store_module.view_id("tiny", "Org/Both", c_both)}
+    store.unview("Org/Both", c_both, sorted(both), lambda: read)
+    assert _entries(snapshot) == sorted(both)
+    store.unview("Org/Both", c_both, sorted(both), set)
+    assert not snapshot.exists()
+
+
+def test_a_view_entry_the_system_will_not_delete_is_refused_and_the_file_stays_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Removing a stored file whose view entry another program holds is refused `os_refused`,
+    keeping the file and its record; the read-only mark the delete cleared on the shared file is
+    set again, even though the delete failed."""
+    commit = commit_of("held")
+    specs = _folder_specs(tmp_path, [hub_folder("tiny", REPO, commit, TINY)])
+    data = tmp_path / "data"
+    put(data, *TINY.values())
+    store = Store(data)
+    store.lay_out("tiny_rt", specs, set)
+    views = data / "models" / "views"
+    unlink = Path.unlink
+
+    def held(self: Path, missing_ok: bool = False) -> None:
+        if views in self.parents:
+            raise PermissionError(errno.EACCES, "held by another program", str(self))
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", held)
+    target = sha(TINY["config.json"])
+    with pytest.raises(store_module.StoreRefused) as refused:
+        store.drop(target)
+    assert refused.value.reason == "os_refused", refused.value.to_json()
+    blob = store.blob(target)
+    assert blob.is_file() and _read_only(blob), "the stored file stays read-only"
+    assert store.record_path(target).is_file()
+
+
+def test_removing_a_file_leaves_a_copy_of_another_of_its_size_and_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where views are copies, two stored files of one size can share a modification time (FAT32
+    keeps it to 2 s): removing one deletes its own copies and never the other's."""
+    files = {"a.bin": b"A" * 4096, "b.bin": b"B" * 4096}
+    commit = commit_of("same size")
+    specs = _folder_specs(tmp_path, [hub_folder("tiny", REPO, commit, files)])
+    data = tmp_path / "data"
+    put(data, *files.values())
+
+    def refused(source: Path, target: Path) -> None:
+        raise OSError(errno.EXDEV, "the drive cannot link these", str(target))
+
+    monkeypatch.setattr(store_module, "hard_link", refused)
+    store = Store(data)
+    snapshot = store.lay_out("copied", specs, set)["tiny"].path
+    a, b = store.blob(sha(files["a.bin"])), store.blob(sha(files["b.bin"]))
+    copy_of_b = snapshot / "b.bin"
+    copy_of_b.chmod(stat.S_IREAD | stat.S_IWRITE)
+    os.utime(copy_of_b, ns=(a.stat().st_atime_ns, a.stat().st_mtime_ns))  # A's time, as FAT32 may give
+    copy_of_b.chmod(stat.S_IREAD)
+    store.drop(sha(files["a.bin"]))
+    assert not a.exists() and not (snapshot / "a.bin").exists()
+    assert copy_of_b.read_bytes() == files["b.bin"] and b.is_file()

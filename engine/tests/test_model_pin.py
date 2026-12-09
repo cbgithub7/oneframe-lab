@@ -31,7 +31,7 @@ from oneframe.models.jobs import store_lock
 from oneframe.models.pin import pin, sniff
 from oneframe.models.schema import GATED_FOLDER
 from oneframe.models.store import Store
-from oneframe.models.transport import Policy
+from oneframe.models.transport import Connector, DownloadFailed, Policy
 
 
 def torch_zip() -> bytes:
@@ -250,6 +250,24 @@ def test_pin_expands_a_repo_folder_and_reports_code(
     (failed,) = json.loads(capsys.readouterr().out)["failed"]
     assert "'model/Config.json' and 'model/config.json' differ only in case" in failed["message"], failed
     assert "files" not in json.loads(path.read_text(encoding="utf-8"))["files"][0]
+
+
+def test_a_tree_that_names_a_page_again_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host whose next page is one already read (a loop) ends the listing, so a pin cannot go on
+    for ever; a page that is not a list is refused too."""
+    connector = Connector(threading.Event(), TRANSFER["policy"], context=TRANSFER["context"])
+    pages: dict[str, tuple[Any, str | None]] = {
+        "https://hub.test/tree": ([{"path": "a"}], "https://hub.test/tree?cursor=1")
+    }
+    pages["https://hub.test/tree?cursor=1"] = ([{"path": "b"}], "https://hub.test/tree")
+    monkeypatch.setattr(connector, "_json", lambda url, _data: pages[url])
+    with pytest.raises(DownloadFailed, match="already given"):
+        connector.get_json_pages("https://hub.test/tree")
+    pages["https://hub.test/tree?cursor=1"] = ({"not": "a list"}, None)
+    with pytest.raises(DownloadFailed, match="did not answer a list"):
+        connector.get_json_pages("https://hub.test/tree")
+    pages["https://hub.test/tree?cursor=1"] = ([{"path": "b"}], None)
+    assert connector.get_json_pages("https://hub.test/tree") == [{"path": "a"}, {"path": "b"}]
 
 
 class _Killed(BaseException):
