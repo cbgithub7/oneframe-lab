@@ -24,9 +24,9 @@ from typing import Any
 
 import numpy as np
 import pytest
-from conftest import Events, HostRuntimes
+from conftest import Events, HostRuntimes, MakeNode
 from fixtures import machines
-from fixtures.store import put, url_file
+from fixtures.store import commit_of, hub_folder, put, sha, url_file
 from PIL import Image
 
 from oneframe import BUILTIN_NODES_DIR
@@ -43,8 +43,9 @@ from oneframe.models.catalog import listing
 from oneframe.models.store import Store
 from oneframe.registry import discover
 from oneframe.runtimes import definition
+from oneframe.runtimes.manager import Runtimes
 from oneframe.runtimes.plan import plan, planned_card
-from oneframe.scheduler import Scheduler
+from oneframe.scheduler import Scheduler, for_root
 
 PHOTO = {"width": 1536, "height": 691}  # engine/tests/models/photo-1536.jpg
 FREE = 50000  # MB of system memory free in each machine's roomy twin
@@ -645,6 +646,154 @@ def test_a_run_that_cannot_fit_is_a_memory_failure(tmp_path: Path, events: Event
     assert failed["kind"] == "memory", failed
     assert "reason" not in failed
     assert of_step(events, "node.fit") != [] and of_step(events, "node.start") == []
+
+
+SNAPSHOT_READER = """
+import json, os
+from pathlib import Path
+
+def _seen(ctx):
+    folder = ctx.snapshot("tiny")
+    try:
+        ctx.snapshot("other")
+        refused = None
+    except Exception as error:
+        refused = str(error)
+    return {
+        "snapshot": str(folder),
+        "revision": ctx.revision("tiny"),
+        "config": (folder / "config.json").read_text(encoding="utf-8"),
+        "head": (folder / "heads" / "head.bin").read_bytes().decode(),
+        "hub": os.environ.get("HF_HUB_CACHE"),
+        "refused": refused,
+    }
+
+def load(ctx):
+    return _seen(ctx)
+
+def run(ctx, state=None):
+    out = ctx.path("seen.json")
+    out.write_text(json.dumps({"load": state, "run": _seen(ctx)}), encoding="utf-8")
+    ctx.output("text", out)
+"""
+
+
+def test_snapshot_and_revision_reach_a_node(tmp_path: Path, make_node: MakeNode, node_root: Path) -> None:
+    """Spec 027, AC3: a node's load and run both get its folder's snapshot, at the view's
+    `models--<owner>--<name>/snapshots/<commit>`, and its revision; the child is told the view is the
+    hub's cache; and a name the node does not read as a folder is refused by name."""
+    data = tmp_path / "data"
+    commit = commit_of("snapshot")
+    files = {"config.json": b'{"layers": 3}', "heads/head.bin": b"a head"}
+    make_node(
+        {
+            "id": "test.snapshot_reader",
+            "version": "1",
+            "title": "Reads its snapshot",
+            "category": "evaluate",
+            "outputs": {"text": "Text"},
+            "run": {"where": "runtime", "runtime": "test", "entry": "node.py:run", "load": "node.py:load"},
+            "devices": ["cpu"],
+            "files": [hub_folder("tiny", "Org/Tiny-Model", commit, files)],
+        },
+        SNAPSHOT_READER,
+    )
+    put(data, *files.values())
+    registry = discover([node_root])
+    assert not registry.problems, registry.problems
+    found = for_root(
+        data,
+        registry,
+        HostRuntimes(),
+        Cache(Layout(data).objects, Layout(data).tmp),
+        machine=lambda _cards: machines.get("no GPU, 32 GB"),
+        tmp_root=Layout(data).tmp / "0",
+    )
+    graph = Graph.from_json({"version": 1, "nodes": {"r": {"node": "test.snapshot_reader"}}, "edges": []})
+    result = found.run(graph, lambda _event: None)
+    assert result.status == "done", result.error
+    seen = json.loads(result.outputs["r"]["text"].path.read_text(encoding="utf-8"))
+    view = Layout(data).views / "test"
+    for stage in ("load", "run"):
+        got = seen[stage]
+        assert Path(got["snapshot"]) == view / "models--Org--Tiny-Model" / "snapshots" / commit, got
+        assert (got["revision"], got["config"], got["head"]) == (commit, '{"layers": 3}', "a head"), got
+        assert got["hub"] is not None and Path(got["hub"]) == view, got
+        assert got["refused"] is not None and "other" in got["refused"], got
+        assert "is not a repository folder this run reads" in got["refused"], got
+
+
+HUB_LIBRARY = Path(__file__).parent / "fixtures" / "hub_library.py"
+
+# Loads its model with the tiny hub library, as a node would with transformers: by repository id,
+# never a path; then, told it is online, asks the hub, which the run refuses.
+OFFLINE_LOADER = """
+import hashlib, json, os
+from . import hublite
+
+def run(ctx):
+    model = hublite.from_pretrained("Org/Tiny-Model")
+    seen = {
+        "offline": os.environ.get("HF_HUB_OFFLINE"),
+        "snapshot": model["snapshot"],
+        "expected": str(ctx.snapshot("tiny")),
+        "revision": ctx.revision("tiny"),
+        "config": model["config"],
+        "weights": hashlib.sha256(model["weights"]).hexdigest(),
+    }
+    os.environ["HF_HUB_OFFLINE"] = "0"
+    try:
+        hublite.snapshot_download("Org/Tiny-Model")
+        seen["online"] = None
+    except BaseException as error:
+        seen["online"] = type(error).__name__ + ": " + str(error)
+    out = ctx.path("seen.json")
+    out.write_text(json.dumps(seen), encoding="utf-8")
+    ctx.output("text", out)
+"""
+
+
+def test_an_offline_library_loads_from_the_view(
+    tmp_path: Path, make_node: MakeNode, node_root: Path, tiny: Path, uv_exe: str, uv_home: Path
+) -> None:
+    """Spec 027, AC7: in a real runtime child, with no network and HF_HUB_OFFLINE set, a tiny
+    hub-layout library given only the repository's id finds its config and weights through the
+    view's `refs/main` and snapshot, the one `ctx.snapshot` names; asked online, it is refused."""
+    data = tmp_path / "data"
+    commit = commit_of("offline")
+    weights = b"tiny weights " * 64
+    files = {"config.json": b'{"weights": "weights/model.bin", "layers": 2}', "weights/model.bin": weights}
+    folder = make_node(
+        {
+            "id": "test.offline_loader",
+            "version": "1",
+            "title": "Loads by repository id",
+            "category": "evaluate",
+            "outputs": {"text": "Text"},
+            "run": {"where": "runtime", "runtime": "tiny", "entry": "node.py:run"},
+            "devices": ["cpu"],
+            "files": [hub_folder("tiny", "Org/Tiny-Model", commit, files)],
+        },
+        OFFLINE_LOADER,
+    )
+    shutil.copyfile(HUB_LIBRARY, folder / "hublite.py")
+    put(data, *files.values())
+    manager = Runtimes(
+        data, [tiny.parent], uv=uv_exe, profile=lambda: machines.get("no GPU, 32 GB"), uv_home=uv_home
+    )
+    assert manager.install("tiny") is not None
+    found = for_root(data, discover([node_root]), manager, Cache(Layout(data).objects, Layout(data).tmp))
+    graph = Graph.from_json({"version": 1, "nodes": {"r": {"node": "test.offline_loader"}}, "edges": []})
+    result = found.run(graph, lambda _event: None)
+    assert result.status == "done", result.error
+    seen = json.loads(result.outputs["r"]["text"].path.read_text(encoding="utf-8"))
+    snapshot = Layout(data).views / "tiny" / "models--Org--Tiny-Model" / "snapshots" / commit
+    assert seen["offline"] == "1"
+    assert Path(seen["snapshot"]) == Path(seen["expected"]) == snapshot, seen
+    assert seen["revision"] == commit
+    assert seen["config"] == {"weights": "weights/model.bin", "layers": 2}
+    assert seen["weights"] == sha(weights)
+    assert seen["online"] is not None and "203.0.113.9" in seen["online"], seen
 
 
 def test_the_coverage_bar_is_20_percent_covered_and_10_percent_outside(tmp_path: Path) -> None:

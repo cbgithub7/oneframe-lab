@@ -22,12 +22,20 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from conftest import TINY_RUNTIME, StartEngine
-from fixtures import footprint
+import pytest
+from conftest import TINY_RUNTIME, HostRuntimes, MakeNode, StartEngine
+from fixtures import footprint, machines
+from fixtures.store import commit_of, hub_folder, put
 
 from oneframe import REPO_ROOT
+from oneframe.cache import Cache
 from oneframe.environment import LIBRARY_CACHES
-from oneframe.layout import data_root
+from oneframe.graph import Graph
+from oneframe.layout import Layout, data_root
+from oneframe.models.catalog import remove_node
+from oneframe.models.store import Store
+from oneframe.registry import discover
+from oneframe.scheduler import for_root
 
 WAIT_S = 300  # uv fetches Python 3.11 into the new root
 
@@ -160,6 +168,91 @@ def test_ac2_nothing_is_written_outside_the_root(
     # The real profile, and the registry, are as they were.
     assert footprint.profile_changes(real_before, footprint.profile(real)) == []
     assert footprint.registry_changes(registry_before, footprint.registry()) == []
+
+
+VIEW_READER = """
+import json, os
+from pathlib import Path
+
+def run(ctx):
+    folder = ctx.snapshot("tiny")
+    hub = Path(os.environ["HF_HUB_CACHE"]) / "models--Org--Tiny"
+    commit = (hub / "refs" / "main").read_text(encoding="utf-8")
+    seen = {
+        "folder": str(folder),
+        "hub": str(hub),
+        "config": (hub / "snapshots" / commit / "config.json").read_text(encoding="utf-8"),
+    }
+    out = ctx.path("seen.json")
+    out.write_text(json.dumps(seen), encoding="utf-8")
+    ctx.output("text", out)
+"""
+
+
+def test_the_data_roots_layout_names_the_view(
+    tmp_path: Path, make_node: MakeNode, node_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 027, AC8: a view laid out for a run, read by the node through the hub's cache, and
+    removed with its files, writes nothing outside the data root, with every folder a program might
+    write to by default pointed into a sandbox; the view is where the layout names it."""
+    sandbox = tmp_path / "sandbox"
+    home, root = sandbox / "home", sandbox / "root"
+    env_folders = {
+        "HOME": home,
+        "USERPROFILE": home,
+        "APPDATA": home / "AppData" / "Roaming",
+        "LOCALAPPDATA": home / "AppData" / "Local",
+        "XDG_DATA_HOME": sandbox / "xdg" / "data",
+        "XDG_CACHE_HOME": sandbox / "xdg" / "cache",
+        "TMP": sandbox / "tmp",
+        "TEMP": sandbox / "tmp",
+        "TMPDIR": sandbox / "tmp",
+    }
+    for name, folder in env_folders.items():
+        folder.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(name, str(folder))  # what the runtime child inherits
+    files = {"config.json": b'{"layers": 2}', "weights/model.bin": b"weights " * 100}
+    commit = commit_of("footprint")
+    make_node(
+        {
+            "id": "test.view_reader",
+            "version": "1",
+            "title": "Reads a repository folder",
+            "category": "evaluate",
+            "outputs": {"text": "Text"},
+            "run": {"where": "runtime", "runtime": "test", "entry": "node.py:run"},
+            "devices": ["cpu"],
+            "files": [hub_folder("tiny", "Org/Tiny", commit, files)],
+        },
+        VIEW_READER,
+    )
+    before = footprint.snapshot(sandbox)
+    put(root, *files.values())
+    registry = discover([node_root])
+    found = for_root(
+        root,
+        registry,
+        HostRuntimes(),
+        Cache(Layout(root).objects, Layout(root).tmp),
+        machine=lambda _cards: machines.get("no GPU, 32 GB"),
+        tmp_root=Layout(root).tmp / "0",
+    )
+    graph = Graph.from_json({"version": 1, "nodes": {"r": {"node": "test.view_reader"}}, "edges": []})
+    result = found.run(graph, lambda _event: None)
+    assert result.status == "done", result.error
+    seen = json.loads(result.outputs["r"]["text"].path.read_text(encoding="utf-8"))
+    view = Layout(root).views / "test" / "models--Org--Tiny"
+    assert (Path(seen["folder"]), Path(seen["hub"])) == (view / "snapshots" / commit, view)
+    assert seen["config"] == files["config.json"].decode()
+    store = Store(root)
+    remove_node(store, registry, [node_root], registry.get("test.view_reader"), None, None)
+    assert not view.exists() and Layout(root).views.is_dir()
+
+    allowed = footprint.allowed(
+        footprint.OUTSIDE, footprint.ENGINE_TREE, os.environ, REPO_ROOT, footprint.system()
+    )
+    outside = footprint.written_outside(before, footprint.snapshot(sandbox), sandbox, root, allowed)
+    assert outside == [], outside
 
 
 def test_a_write_an_exception_names_passes_only_while_it_is_listed(tmp_path: Path) -> None:

@@ -213,6 +213,13 @@ class Layout:
         return self.root / "models" / "records"
 
     @property
+    def views(self) -> Path:
+        """`<runtime>/models--<owner>--<name>/`: each runtime's read-only view of the store's files in
+        the Hugging Face layout (spec 027), `refs/main` and `snapshots/<commit>/<path>`, made of hard
+        links where the drive allows and copies where not."""
+        return self.root / "models" / "views"
+
+    @property
     def runtimes(self) -> Path:
         """`<id>/<build>/` per installed runtime environment."""
         return self.root / "runtimes"

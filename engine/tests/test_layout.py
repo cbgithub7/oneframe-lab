@@ -9,9 +9,10 @@ from typing import Any
 
 import pytest
 
-from oneframe import CONTRACTS_DIR
+from oneframe import CONTRACTS_DIR, REPO_ROOT
 from oneframe.environment import TEMP_VARIABLES, UV_FOLDERS, UV_SETTINGS, uv_environment
 from oneframe.layout import Layout, absolute, data_root, default_root
+from oneframe.models.store import Store
 
 TABLE: dict[str, Any] = json.loads((CONTRACTS_DIR / "layout.json").read_text(encoding="utf-8"))
 
@@ -71,6 +72,26 @@ def test_the_layout_names_the_paths_the_table_names() -> None:
     assert Layout.names() == sorted(TABLE["paths"])
     for name, relative in TABLE["paths"].items():
         assert getattr(Layout(root), name) == root.joinpath(*relative.split("/")), name
+
+
+def test_the_data_roots_layout_names_the_view() -> None:
+    """Spec 027, AC8: the engine, the app and the contract name one path for the views of the model
+    store, under the store's own folder; a runtime's view, and its repositories' folders, are under
+    it. (tests/app/layout.test.js holds app/main/paths.js to the same table, path by path.)"""
+    root = Path("root")
+    assert TABLE["paths"]["views"] == "models/views"
+    assert Layout(root).views == root / "models" / "views"
+    assert Layout(root).models in Layout(root).views.parents
+    paths_js = (REPO_ROOT / "app" / "main" / "paths.js").read_text(encoding="utf-8")
+    assert 'views: path.join(root, "models", "views"),' in paths_js
+    store = Store(root)
+    assert store.view("tiny") == root / "models" / "views" / "tiny"
+    assert store.snapshot("tiny", "Org/Name", "c" * 40) == (
+        root / "models" / "views" / "tiny" / "models--Org--Name" / "snapshots" / ("c" * 40)
+    )
+    for refused in ("../x", "a/b", "", "a\\b"):
+        with pytest.raises(ValueError, match="not a runtime's name"):
+            store.view(refused)
 
 
 def test_the_temporary_and_uv_variables_match_the_contract() -> None:

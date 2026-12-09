@@ -81,8 +81,9 @@ from oneframe.memory.fit import Fit, can_retry, fit
 from oneframe.memory.learned import LearnedStore, StoreKey
 from oneframe.memory.model import PRECISION_PARAM
 from oneframe.memory.settings import Settings
-from oneframe.models.runs import FilesMissing, check_files, checkpoints_for, reading
-from oneframe.models.store import Store
+from oneframe.models.runs import FilesMissing, check_files, checkpoints_for, reading, views_in_use, views_of
+from oneframe.models.schema import FileSpec
+from oneframe.models.store import Snapshot, Store, StoreRefused
 from oneframe.node import Emit, Value
 from oneframe.node.devices import CPU, CUDA
 from oneframe.node.job import Done, Job
@@ -297,9 +298,11 @@ class Scheduler:
         the_plan: Plan = plan(graph, self.registry, self.imports, upto)
         run.event("run.start", {"order": the_plan.order, "notes": the_plan.notes})
         # Every file the graph's nodes could read, at any checkpoint, is listed for the whole run,
-        # so a remove in any process leaves them alone until it ends.
+        # so a remove in any process leaves them alone until it ends; and every view their
+        # repository folders are read through, so none moves to another commit under it (spec 027).
         files = sorted({spec.sha256 for step in the_plan.steps for spec in step.manifest.files})
-        with reading(self.tmp_root, files):
+        views = views_of([step.manifest for step in the_plan.steps])
+        with reading(self.tmp_root, files, views):
             return self._steps(the_plan, run)
 
     def _steps(self, the_plan: Plan, run: _RunState) -> tuple[RunResult, dict[str, Any]]:
@@ -331,7 +334,7 @@ class Scheduler:
                 result.error = result.error or error
                 ending = ending or error
                 continue
-            except (NodeError, RuntimeMissing, ContractError, FilesMissing) as exc:
+            except (NodeError, RuntimeMissing, ContractError, FilesMissing, StoreRefused) as exc:
                 error = exc.to_json(
                     step=step.id, node=step.manifest.id, detail=getattr(exc, "detail", ""), **state.item
                 )
@@ -496,10 +499,42 @@ class Scheduler:
             with self._holding(run, state, Slot(ENGINE)):
                 return self._attempt(run, state, None, 1)
 
+        # Its repository folders laid out in its runtime's view before it takes a slot: a view that
+        # waits for another run to stop reading it then holds up no one (spec 027).
+        self._lay_out(run, manifest, manifest.files)
         state.context = self._context(step, _meta(step, state.inputs))
         # The slot first, then the fit, so the fit reads the memory the attempt will have.
         with self._holding(run, state, _slot_for(manifest, state.context)):
             return self._tries(run, state)
+
+    def _lay_out(
+        self, run: _RunState, manifest: Manifest, specs: tuple[FileSpec, ...]
+    ) -> dict[str, Snapshot]:
+        """These files' repository folders, laid out in the node's runtime's view (spec 027): each
+        folder's snapshot by its name. A view at another commit that a run in any process still
+        reads is waited for, and a Stop ends the wait. A view the system will not let be laid out
+        (a full drive taking a copy, a file held open) fails this step, kind `store`, never the run;
+        a runtime's name that is not one folder's fails it as an unknown runtime (none can have it)."""
+        folders = [spec for spec in specs if spec.folder is not None]
+        if not folders or self.store is None or manifest.run.where != "runtime":
+            return {}
+        layout, runtime = self.store.layout, str(manifest.run.runtime)
+        try:
+            self.store.view(runtime)
+        except ValueError:
+            raise RuntimeMissing(
+                f"No runtime called {runtime!r} is defined: a runtime's name is one folder's.",
+                reason="unknown",
+            ) from None
+        try:
+            return self.store.lay_out(runtime, folders, lambda: views_in_use(layout), run.stop)
+        except OSError as exc:
+            raise StoreRefused(
+                f"The model store could not lay out {manifest.id}'s repository folders in the {runtime} "
+                f"runtime's view ({exc}).",
+                "os_refused",
+                "Free space on the store's drive, or close any program using its files, then run again.",
+            ) from exc
 
     def _tries(self, run: _RunState, state: _StepState) -> tuple[dict[str, Held], dict[str, Any]]:
         """A fitted step's attempts, holding its slot: the first, and one retry after running out
@@ -690,6 +725,8 @@ class Scheduler:
         key = self._key(run, manifest, values, state.inputs)
         executor = self.executors.executor(manifest, device)  # the runtime check, then the files check
         files = check_files(self.store, manifest, values)
+        checkpoint = str(values[manifest.files_by]) if manifest.files_by else None
+        snapshots = self._lay_out(run, manifest, manifest.files_for(checkpoint))
         run.event(
             "node.start",
             {
@@ -702,7 +739,7 @@ class Scheduler:
         )
         work = self.cache.begin(key)
         try:
-            job = self._job(run, state, values, device, work, files, attempt, found)
+            job = self._job(run, state, values, device, work, files, attempt, found, snapshots)
             finished = self._execute(run, state, executor, job, found)
             outputs, record = self._keep(state, job, finished, key, found)
         except BaseException:
@@ -724,8 +761,10 @@ class Scheduler:
         files: dict[str, str],
         attempt: int,
         found: Fit | None,
+        snapshots: dict[str, Snapshot] | None = None,
     ) -> Job:
-        """The job an attempt asks of its node: what to run, on what, and within what memory."""
+        """The job an attempt asks of its node: what to run, on what, and within what memory, and
+        the files and repository folders it reads."""
         step, context = state.step, state.context
         manifest = step.manifest
         precision = budget = cap = None
@@ -753,6 +792,10 @@ class Scheduler:
             params=values,
             device=device,
             files=files,
+            snapshots={
+                n: {"path": str(s.path), "revision": s.revision} for n, s in (snapshots or {}).items()
+            },
+            hub_cache=str(self.store.view(str(manifest.run.runtime))) if snapshots and self.store else None,
             attempt=attempt,
             precision=precision,
             memory_budget_mb=budget,

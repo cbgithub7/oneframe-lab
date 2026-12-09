@@ -155,6 +155,15 @@ def _host(origin: tuple[str, str, int]) -> str:
     return name if port == 443 else f"{name}:{port}"
 
 
+_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="?next"?')
+
+
+def _next_page(header: str | None, url: str) -> str | None:
+    """The next page a hub API's `Link` header names (`<...>; rel="next"`), as an absolute URL."""
+    found = _LINK.search(header or "")
+    return urllib.parse.urljoin(url, found.group(1)) if found else None
+
+
 def _wait_asked(headers: http.client.HTTPMessage) -> float:
     """The wait a host asks for, in seconds: Retry-After (seconds or a date), or RateLimit's `t`."""
     found = 0.0
@@ -363,6 +372,27 @@ class Connector:
         """A small JSON answer (a hub API's), GET or with `data` a form POST, following redirects on
         https only and retried as a download's attempts are. The hub's error codes, a 404 and any
         other refusal raise DownloadFailed; Stop raises Stopped."""
+        return self._json(url, data)[0]
+
+    def get_json_pages(self, url: str) -> list[Any]:
+        """Every page of a hub API that pages a list (the tree API), joined: each page is asked for
+        as `get_json` asks, the next named by its `Link: <...>; rel="next"`. A next page already
+        read is refused, so a host that links in a circle cannot keep a pin going."""
+        found: list[Any] = []
+        asked: set[str] = set()
+        following: str | None = url
+        while following is not None:
+            if following in asked:
+                raise DownloadFailed(f"{url} named a page it had already given as the next one.")
+            asked.add(following)
+            value, following = self._json(following, None)
+            if not isinstance(value, list):
+                raise DownloadFailed(f"{url} did not answer a list.")
+            found.extend(value)
+        return found
+
+    def _json(self, url: str, data: dict[str, Any] | None) -> tuple[Any, str | None]:
+        """The answer, and the next page's URL when it names one."""
         misses = 0
         while True:
             try:
@@ -381,7 +411,7 @@ class Connector:
                 if self.stop.wait(max(retry.wait_s, self.policy.first_wait_s * 2 ** (misses - 1))):
                     raise Stopped() from None
 
-    def _json_once(self, url: str, data: dict[str, Any] | None) -> Any:
+    def _json_once(self, url: str, data: dict[str, Any] | None) -> tuple[Any, str | None]:
         body = urllib.parse.urlencode(data, doseq=True).encode() if data is not None else None
         for _hop in range(self.policy.redirects + 1):
             parts = urllib.parse.urlsplit(url)
@@ -402,7 +432,7 @@ class Connector:
                     continue
                 text = response.read()
                 if response.status == 200:
-                    return json.loads(text.decode("utf-8"))
+                    return json.loads(text.decode("utf-8")), _next_page(response.getheader("Link"), url)
                 code = response.getheader("X-Error-Code")
                 if code in HUB_ERRORS:
                     raise DownloadFailed(f"{url} answered {response.status} {code}.", HUB_ERRORS[code])

@@ -13,6 +13,7 @@ Nothing is ever deleted that a person did not ask to remove.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,9 +22,9 @@ from oneframe.errors import Failure
 from oneframe.files import is_free
 from oneframe.manifest import Manifest
 from oneframe.models.jobs import claim_store, store_lock
-from oneframe.models.runs import in_use, state_of
+from oneframe.models.runs import in_use, state_of, views_in_use
 from oneframe.models.schema import FileSpec
-from oneframe.models.store import Store, StoreRefused, check_sha256
+from oneframe.models.store import Store, StoreRefused, check_sha256, repo_folder
 from oneframe.registry import Registry
 
 
@@ -210,9 +211,16 @@ def _refuse_unknowable(registry: Registry, node_roots: list[Path]) -> None:
         )
 
 
-def _delete(store: Store, shas: list[str], partial_names: list[str], busy_here: str | None) -> dict[str, Any]:
+def _delete(
+    store: Store,
+    shas: list[str],
+    partial_names: list[str],
+    busy_here: str | None,
+    then: Callable[[], list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
     """Under the store's lock, delete these files (and their partials) and these partials, unless a
-    run in any process may read one of them."""
+    run in any process may read one of them; then, still under it, `then`, whose failures join the
+    others."""
     reading = sorted(set(shas) & in_use(store.layout))
     if reading:
         raise Refused(
@@ -243,6 +251,8 @@ def _delete(store: Store, shas: list[str], partial_names: list[str], busy_here: 
                 failed.append({"partial": name, **exc.to_json()})
                 continue
             removed.append({"partial": name, "freed": freed})
+        if then is not None:
+            failed += then()
     finally:
         held.release()
     return {"removed": removed, "failed": failed, "freed": sum(r["freed"] for r in removed)}
@@ -276,11 +286,71 @@ def remove_node(
             kept.append({"name": spec.name, "sha256": spec.sha256, "pinned_by": others or [manifest.id]})
         elif spec.sha256 not in shas:
             shas.append(spec.sha256)
-    done = _delete(store, shas, [], busy_here)
+    views = _views_of(registry, manifest, specs, checkpoint)
+    reading = _views_read(store, views)
+    if reading:
+        raise Refused(
+            f"A graph that is running reads {len(reading)} of these repository folders; nothing was deleted.",
+            "in_use",
+            "Stop the run, or wait for it to end, then remove again.",
+            reading,
+        )
+    # Its repository folders leave every view too, the files it keeps for another included (spec 027),
+    # under the store's lock with the files, and each view checked again as it goes.
+    by_folder: dict[tuple[str, str], list[str]] = {}
+    for spec in specs:
+        repo, commit = spec.repo, spec.revision
+        if spec.folder is not None and repo is not None and commit is not None:
+            by_folder.setdefault((repo, commit), []).append(str(spec.path))
+
+    def unview() -> list[dict[str, Any]]:
+        failed: list[dict[str, Any]] = []
+        for (repo, commit), paths in by_folder.items():
+            kept = views.get((repo_folder(repo), commit), set())
+            try:
+                store.unview(repo, commit, paths, lambda: views_in_use(store.layout), kept)
+            except StoreRefused as exc:
+                failed.append({"view": f"{repo}@{commit}", **exc.to_json()})
+        return failed
+
+    done = _delete(store, shas, [], busy_here, unview)
     names = {s.sha256: s.name for s in specs}
     for row in done["removed"]:
         row["name"] = names.get(row.get("sha256", ""))
     return {"node": manifest.id, "checkpoint": checkpoint, "kept": kept, **done}
+
+
+def _views_of(
+    registry: Registry, manifest: Manifest, specs: list[FileSpec], checkpoint: str | None
+) -> dict[tuple[str, str], set[str]]:
+    """The repositories (by their view's folder name) and commits of these files' folders, each with
+    the runtimes whose views keep it: those of the nodes that still read it at that commit, another
+    checkpoint of this one included. Every other runtime's view of it goes; removing one checkpoint,
+    a folder it shares with another stays, and a view is per runtime, so another runtime's node
+    reading the same folder keeps only its own."""
+    leaving = {s.name for s in specs if checkpoint is None or not set(s.checkpoints) - {checkpoint}}
+    staying: dict[tuple[str, str | None], set[str]] = {}
+    for m in registry.nodes.values():
+        if m.run.where != "runtime":
+            continue
+        for s in m.files:
+            if s.folder is not None and not (m.id == manifest.id and s.name in leaving):
+                staying.setdefault((str(s.repo).lower(), s.revision), set()).add(str(m.run.runtime))
+    return {
+        (repo_folder(str(s.repo)), str(s.revision)): staying.get((str(s.repo).lower(), s.revision), set())
+        for s in specs
+        if s.folder is not None
+    }
+
+
+def _views_read(store: Store, views: dict[tuple[str, str], set[str]]) -> list[str]:
+    """Of these views, those a run in any process lists as read, in a runtime that does not keep it."""
+    return sorted(
+        view
+        for view in views_in_use(store.layout)
+        for (repo, commit), kept in views.items()
+        if view.endswith(f"/{repo}@{commit}") and view.split("/", 1)[0] not in kept
+    )
 
 
 def remove_unpinned(

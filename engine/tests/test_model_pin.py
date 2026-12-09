@@ -29,8 +29,9 @@ from oneframe.layout import Layout
 from oneframe.models import tools
 from oneframe.models.jobs import store_lock
 from oneframe.models.pin import pin, sniff
+from oneframe.models.schema import GATED_FOLDER
 from oneframe.models.store import Store
-from oneframe.models.transport import Policy
+from oneframe.models.transport import Connector, DownloadFailed, Policy
 
 
 def torch_zip() -> bytes:
@@ -168,6 +169,128 @@ def test_a_changed_value_under_the_same_pin_is_reported_and_left(
         ("apple", sha(DEPTH), sha(DEPTH + b"replaced upstream"))
     ]
     assert files_of(path)["apple"] == pinned
+
+
+def test_pin_expands_a_repo_folder_and_reports_code(
+    tmp_path: Path, hub: Hosts, make_node: MakeNode, node_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Spec 027, AC4: a folder row is expanded, through every page of the hub's tree, into a pin per
+    file with its size, sha256, format and `gated`; its `.py` files are listed under `code` and in
+    the report, and none is run. A pin again at that commit fetches nothing. A gated repository is
+    refused with the message that says why, and one whose paths differ only in case is refused
+    naming them, each with nothing of it pinned."""
+    hub.page_size = 2  # the folder's six entries (files and folders) take three pages
+    code = b"raise RuntimeError('a pin never runs this')\n"
+    repo = hub.repo("Org/Tiny-Model")
+    repo.licence = "mit"
+    commit = repo.commit(
+        {
+            "model/config.json": CONFIG,
+            "model/weights/model.safetensors": SAFE,
+            "model/modeling_tiny.py": code,
+            "model/sub/tokenizer.py": code + b"# the tokenizer\n",
+            "README.md": b"# outside the folder\n",
+        }
+    )
+    path = write_node(make_node, [{"name": "tiny", "hf": "org/tiny-model", "folder": "model"}])
+    assert run_pin(tmp_path, node_root) == 0
+    captured = capsys.readouterr()
+    report, said = json.loads(captured.out), captured.err
+    (row,) = json.loads(path.read_text(encoding="utf-8"))["files"]
+    want = {
+        "model/config.json": (CONFIG, "other"),
+        "model/modeling_tiny.py": (code, "other"),
+        "model/sub/tokenizer.py": (code + b"# the tokenizer\n", "other"),
+        "model/weights/model.safetensors": (SAFE, "safetensors"),
+    }
+    assert (row["hf"], row["revision"], row["gated"], row["folder"]) == (
+        "Org/Tiny-Model",
+        commit,
+        False,
+        "model",
+    )
+    assert [f["path"] for f in row["files"]] == sorted(want)
+    for pinned in row["files"]:
+        data, kind = want[pinned["path"]]
+        assert pinned == {
+            "path": pinned["path"],
+            "size": len(data),
+            "sha256": sha(data),
+            "format": kind,
+            "gated": False,
+        }
+    assert row["code"] == ["model/modeling_tiny.py", "model/sub/tokenizer.py"]
+    assert report["code"] == [
+        {"name": "tiny", "repo": "Org/Tiny-Model", "commit": commit, "files": row["code"], "licence": "mit"}
+    ]
+    assert report["licences"] == {"Org/Tiny-Model": "mit"}  # shown, and the pin not refused for it
+    assert "model/modeling_tiny.py, model/sub/tokenizer.py" in said and "trust_remote_code" in said
+    assert "Org/Tiny-Model: licence mit" in said
+    assert report["problems"] == [] and report["failed"] == []
+    assert len([r for r in hub.requests("hub") if "/tree/" in r.path]) == 3  # every page read
+    assert {sha(d) for d, _kind in want.values()} <= set(Store(tmp_path / "data").stored())
+    served = len(hub.requests("hub"))
+    assert run_pin(tmp_path, node_root) == 0  # pinned and held: only the hub's API is asked
+    capsys.readouterr()
+    assert all("/api/" in r.path for r in hub.requests("hub")[served:])
+
+    gated = hub.repo("Org/Gated", gated="manual")
+    gated.commit({"model/config.json": CONFIG})
+    path = write_node(make_node, [{"name": "tiny", "hf": "Org/Gated", "folder": "model"}], "test.gated")
+    assert run_pin(tmp_path, node_root, "test.gated") == 1
+    (failed,) = json.loads(capsys.readouterr().out)["failed"]
+    assert (failed["name"], failed["reason"]) == ("tiny", "gated"), failed
+    assert GATED_FOLDER in failed["message"] and "Nothing of it was pinned" in failed["message"], failed
+    assert "files" not in json.loads(path.read_text(encoding="utf-8"))["files"][0]
+
+    clash = hub.repo("Org/Clash")
+    clash.commit({"model/Config.json": CONFIG, "model/config.json": CONFIG + b" "})
+    path = write_node(make_node, [{"name": "tiny", "hf": "Org/Clash", "folder": "model"}], "test.clash")
+    assert run_pin(tmp_path, node_root, "test.clash") == 1
+    (failed,) = json.loads(capsys.readouterr().out)["failed"]
+    assert "'model/Config.json' and 'model/config.json' differ only in case" in failed["message"], failed
+    assert "files" not in json.loads(path.read_text(encoding="utf-8"))["files"][0]
+
+
+def test_a_file_pinned_at_a_commit_and_a_folder_at_main_there_both_pin(
+    tmp_path: Path, hub: Hosts, make_node: MakeNode, node_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A file pinned at a commit and a folder of the same repository asked for at `main`, which is
+    that commit: each revision resolves to one commit, and the file is found there as the folder
+    is, neither answer taking the other's place."""
+    repo = hub.repo("Org/Tiny-Model")
+    commit = repo.commit({"model.bin": MODEL, "sub/config.json": CONFIG})
+    path = write_node(
+        make_node,
+        [
+            {"name": "model", "hf": repo.id, "revision": commit, "path": "model.bin"},
+            {"name": "tiny", "hf": repo.id, "folder": "sub"},
+        ],
+    )
+    assert run_pin(tmp_path, node_root) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["failed"] == [] and report["problems"] == [], report
+    rows = files_of(path)
+    assert (rows["model"]["sha256"], rows["model"]["revision"]) == (sha(MODEL), commit)
+    assert [(f["path"], f["sha256"]) for f in rows["tiny"]["files"]] == [("sub/config.json", sha(CONFIG))]
+
+
+def test_a_tree_that_names_a_page_again_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host whose next page is one already read (a loop) ends the listing, so a pin cannot go on
+    for ever; a page that is not a list is refused too."""
+    connector = Connector(threading.Event(), TRANSFER["policy"], context=TRANSFER["context"])
+    pages: dict[str, tuple[Any, str | None]] = {
+        "https://hub.test/tree": ([{"path": "a"}], "https://hub.test/tree?cursor=1")
+    }
+    pages["https://hub.test/tree?cursor=1"] = ([{"path": "b"}], "https://hub.test/tree")
+    monkeypatch.setattr(connector, "_json", lambda url, _data: pages[url])
+    with pytest.raises(DownloadFailed, match="already given"):
+        connector.get_json_pages("https://hub.test/tree")
+    pages["https://hub.test/tree?cursor=1"] = ({"not": "a list"}, None)
+    with pytest.raises(DownloadFailed, match="did not answer a list"):
+        connector.get_json_pages("https://hub.test/tree")
+    pages["https://hub.test/tree?cursor=1"] = ([{"path": "b"}], None)
+    assert connector.get_json_pages("https://hub.test/tree") == [{"path": "a"}, {"path": "b"}]
 
 
 class _Killed(BaseException):

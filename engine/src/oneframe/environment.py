@@ -70,7 +70,8 @@ LIBRARY_CACHES = {
 }
 # Variables that point a library past the folders above: each overrides HF_HOME or TRITON_HOME,
 # so the person's own value would let a run read weights Download never fetched, or write outside
-# the root. They are removed; the folders above then decide (spec 003 sets HF_HUB_CACHE itself).
+# the root. They are removed; the folders above then decide (spec 027 sets HF_HUB_CACHE itself, to
+# the runtime's view of the model store, for a run that reads a repository folder).
 OVERRIDING_CACHES = (
     "HF_HUB_CACHE",
     "HUGGINGFACE_HUB_CACHE",
@@ -152,17 +153,21 @@ def child_env(
     extra: Mapping[str, str],
     caches: Path | None = None,
     tmp: Path | None = None,
+    hub: Path | None = None,
 ) -> dict[str, str]:
     """A runtime child's environment: the inherited one, less every name the engine reserves, then
     the runtime's and the job's own (`extra`, less the reserved names), then FORCED_ENV. Then what
     keeps a run's writes under the data root: the library caches in `caches` (the runtime's folder
     in `cache/runtime/`), the temporary folder in `tmp` (the job's own), and no bytecode written.
-    Last, PROTOCOL_ENV."""
+    `hub`: the runtime's view of the model store (spec 027), which becomes the hub's cache, so a
+    library that looks a repository up by name reads the pinned files there. Last, PROTOCOL_ENV."""
     env = {k: v for k, v in inherited(base).items() if not reserved_env(k)}
     env.update({k: v for k, v in extra.items() if not reserved_env(k)})
     env.update(FORCED_ENV)
     if caches is not None:
         env.update({name: str(caches / folder) for name, folder in LIBRARY_CACHES.items()})
+    if hub is not None:
+        env["HF_HUB_CACHE"] = str(hub)
     if tmp is not None:
         env.update(dict.fromkeys(TEMP_VARIABLES, str(tmp)))
     env["PYTHONDONTWRITEBYTECODE"] = "1"

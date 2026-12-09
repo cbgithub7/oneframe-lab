@@ -185,6 +185,7 @@ class Repo:
     commits: dict[str, dict[str, bytes]] = field(default_factory=dict)
     lfs: dict[str, set[str]] = field(default_factory=dict)
     main: str | None = None
+    licence: str | None = None  # what its card names, given as the hub gives it: cardData and a tag
 
     def commit(self, files: dict[str, bytes], lfs: Iterable[str] | None = None) -> str:
         """A new commit holding exactly `files`, which `main` then names. `lfs` names the files
@@ -589,6 +590,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 "disabled": False,
                 "lastModified": "2026-01-01T00:00:00.000Z",
                 "siblings": [{"rfilename": p} for p in sorted(repo.commits[commit])],
+                **(
+                    {"cardData": {"license": repo.licence}, "tags": [f"license:{repo.licence}"]}
+                    if repo.licence
+                    else {"tags": []}
+                ),
             },
             {"X-Repo-Commit": commit},
         )
