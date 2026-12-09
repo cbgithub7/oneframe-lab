@@ -76,16 +76,16 @@ The checks are the ones CI runs on Windows and Linux.
   `ruff.toml` for its runtime's Python, and checked by pyright with that runtime's interpreter
   where it is installed; with `--every-runtime`, one not installed is a failure (spec 005)
 - `npm run versions`: version policy
-- `npm run bench:runtime -- <id>`: install a runtime on this machine and write a report of what it
+- `npm run bench:runtime -- moge`: install a runtime on this machine and write a report of what it
   did (the numbers a hardware claim needs)
-- `npm run bench:fit -- <node> [--set k=v ...]...`: run a node at each group of settings and report
-  its estimates beside the peaks measured, the device's and the system's; with `--graph <file>`,
-  `<node>` is a step of that graph, fed its real inputs
+- `npm run bench:fit -- depth.moge2 --set resolution_level=5`: run a node at each group of settings
+  and report its estimates beside the peaks measured, the device's and the system's; with
+  `--graph graphs/first-depth.json`, `depth.moge2` is a step of that graph (`moge`), fed its real inputs
 - `npm run bench:fit-check`: spec 002's hardware check on this machine's card, run from
   `engine/tests/fit_check.py` with the test node beside it
-- `npm run models:pin -- [--nodes <folder>] <node>`: resolve a node's file sources to commits, fetch
+- `npm run models:pin -- depth.moge2`: resolve a node's file sources to commits, fetch
   each file through the model store, and write its size, sha256, format and `gated` into the manifest
-- `npm run models:download -- [--nodes <folder>] <node> [--checkpoint c | --all]`: fetch a node's
+- `npm run models:download -- depth.moge2`: fetch a node's
   files into the store, as `models.download` does, saying how much, where to and when it is done,
   and refusing at once when the drive has too little room; Ctrl+C stops it and the next run
   resumes. Both model tools wait up to 10 s for a store another process still holds (on Windows,

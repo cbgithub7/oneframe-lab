@@ -11,8 +11,12 @@ import {
   removeNode, resetParam, setParam, showItem, showPane, splitRef, typeName,
 } from "./graph-model.js";
 import {
+  advanceInstall, installAllFace, installStepEnded, newInstall, pressInstallAll,
+} from "./install-all.js";
+import {
   installAllLabel, installAllWhy, inUseText, itemRefusal, needOf, offerLabel, plannedSteps, refusalOf,
 } from "./needs-view.js";
+import { peakText } from "./words.js";
 import {
   REFUSALS, RUN_ENDS, afterRunEnd, cleared, failureText, going, held, idle, isShortcut, jobView, refused, runView, slotText,
   slowText, started, starting, statusLine, notStartedNotice, stopLabel, stopping,
@@ -59,11 +63,13 @@ const ui = {
  *   graph: Graph | null, run: import("./run-view.js").RunState, jobs: Record<string, Job>,
  *   waits: Record<string, string>, connecting: { ref: string, side: string, graph: Connection[], add: Connection[] } | null,
  *   problems: Record<string, string[]>, upto: string[] | undefined, notice: import("./run-view.js").Line | null,
- *   needs: import("./needs-view.js").Needs | null, queue: ReturnType<typeof plannedSteps>, cardCount: number | undefined }}
+ *   needs: import("./needs-view.js").Needs | null, install: import("./install-all.js").InstallRun,
+ *   cardCount: number | undefined }}
  * `upto`: the steps the last run was for, which Run again asks for again; none for the whole graph.
  * `notice`: what the bar says until the person acts again (a refusal, or what their action did).
- * `needs`: what the graph needs and lacks (graph.needs), asked again as it changes; `queue`: what
- * "Install everything" has still to start; `cardCount`: the machine's graphics cards, once known.
+ * `needs`: what the graph needs and lacks (graph.needs), asked again as it changes; `install`: the
+ * "Install everything" press, busy from the moment it is pressed; `cardCount`: the machine's
+ * graphics cards, once known.
  */
 const state = {
   ready: false,
@@ -80,7 +86,7 @@ const state = {
   upto: undefined,
   notice: null,
   needs: null,
-  queue: [],
+  install: newInstall(),
   cardCount: undefined,
 };
 
@@ -231,45 +237,50 @@ function runtimeInUse(runtime) {
 /** Whether an install or download this page started is going. */
 const jobGoing = () => Object.values(state.jobs).some((job) => job.state === "running");
 
+/** What one step of "Install everything" asks the engine to start. */
+function installIo() {
+  return {
+    read: () => ask("graph.needs", { graph: forEngine(/** @type {Graph} */ (state.graph)) }).catch(() => null),
+    refusal: (/** @type {import("./needs-view.js").Needs} */ needs) => installAllWhy(needs, runtimeInUse, jobGoing()) ?? refusalOf(needs),
+    steps: plannedSteps,
+    going: jobGoing,
+    got: (/** @type {import("./needs-view.js").Needs} */ needs) => { state.needs = needs; },
+    notice: (/** @type {string} */ text) => tell("warn", text),
+    draw: () => renderBar(),
+    start: beginStep,
+  };
+}
+
 /**
- * "Install everything this graph needs": what it needs, asked again now; refused, before anything
- * starts, when the drive is too short or a runtime cannot be installed here; else each install and
- * download, one after another (spec 028, requirement 5).
+ * "Install everything this graph needs": busy from the press, then what it needs, asked again now;
+ * refused, before anything starts, when the drive is too short or a runtime cannot be installed
+ * here; else each install and download, one after another (spec 028, requirement 5).
  */
 async function installEverything() {
   if (!state.graph) return;
-  const needs = await ask("graph.needs", { graph: forEngine(state.graph) }).catch(() => null);
-  if (!needs) return;
-  state.needs = needs;
-  const why = installAllWhy(needs, runtimeInUse, jobGoing());
-  const refusal = why ?? refusalOf(needs);
-  if (refusal) {
-    tell("failed", refusal);
-    renderBar();
-    return;
-  }
-  state.queue = plannedSteps(needs);
-  await advance();
+  await pressInstallAll(state.install, installIo());
+  // A refusal, or a step that did not start: the button's own label is back, and the failure
+  // sits in the status line beside it. ask() has already said a failure it caught.
+  if (state.install.failure) tell("failed", state.install.failure);
 }
 
-/** Start the next install or download "Install everything" has queued, when none is going. */
-async function advance() {
-  if (jobGoing()) return;
-  const next = state.queue.shift();
-  if (!next) return renderBar();
-  // The cards that need it follow its job, as they do after their own button.
+/**
+ * Start one queued step. "failed" clears the queue; "already" starts the next at once.
+ * @param {import("./install-all.js").Step} next
+ * @returns {Promise<"started" | "already" | "failed">}
+ */
+async function beginStep(next) {
   const steps = state.needs?.items.find((item) => item.kind === next.kind && item.id === next.id)?.steps ?? [];
   if (next.kind === "runtime") {
     const started = await ask("runtimes.install", { runtime: next.id }).catch(() => null);
-    if (!started) return void (state.queue = []);
+    if (!started) return "failed";
     for (const step of steps) state.waits[step] = `runtime:${next.id}`;
-    if (started.already) return advance();
-  } else {
-    const started = await ask("models.download", { node: next.id, ...(next.checkpoint ? { checkpoints: [next.checkpoint] } : {}) }).catch(() => null);
-    if (!started) return void (state.queue = []);
-    for (const step of steps) state.waits[step] = `files:${started.job}`;
+    return started.already ? "already" : "started";
   }
-  render();
+  const started = await ask("models.download", { node: next.id, ...(next.checkpoint ? { checkpoints: [next.checkpoint] } : {}) }).catch(() => null);
+  if (!started) return "failed";
+  for (const step of steps) state.waits[step] = `files:${started.job}`;
+  return "started";
 }
 
 async function listGraphs() {
@@ -674,7 +685,8 @@ function renderStatus(step) {
   if (card) {
     let line = card.phase === "queued" && card.queued ? queuedText(step, card.queued) : (PHASES[card.phase] ?? card.phase);
     if (card.phase === "done" && card.seconds !== undefined) line += ` in ${card.seconds.toFixed(1)} s`;
-    if (card.phase === "done" && card.peak_vram_mb) line += `, ${Math.round(card.peak_vram_mb)} MB on the card at most`;
+    const peak = peakText(card.peak_vram_mb);
+    if (card.phase === "done" && peak) line += `, ${peak}`;
     children.push(h("div", { className: "phase" }, line));
     const count = itemsText(card);
     if (count) children.push(h("div", { className: "items" }, count));
@@ -917,8 +929,10 @@ function renderBar() {
   }
   available(ui.stop, running ? null : "No run is going.");
   ui.stop.textContent = stopLabel(state.run);
-  ui.installAll.textContent = installAllLabel(state.needs);
-  available(ui.installAll, state.queue.length ? "Installing what this graph needs…" : installAllWhy(state.ready && state.graph ? state.needs : null, runtimeInUse, jobGoing()));
+  // Busy from the press: "Installing…", aria-disabled, and still focused (not disabled).
+  const face = installAllFace(state.install, installAllLabel(state.needs));
+  ui.installAll.textContent = face.text;
+  available(ui.installAll, face.why ?? installAllWhy(state.ready && state.graph ? state.needs : null, runtimeInUse, jobGoing()));
   renderCantRun();
   const line = statusLine(state.run, state.notice);
   say(ui.runStatus, line?.state ?? "", line?.text ?? "");
@@ -998,8 +1012,14 @@ function onEvent(event) {
   if (ended.length) {
     // An install or download ended: the next "Install everything" queued starts, unless this one
     // failed or was stopped, which its card says; and what the graph needs is asked again.
-    if (ended.some((key) => jobs[key].state === "failed" || jobs[key].state === "stopped")) state.queue = [];
-    advance().catch(() => {});
+    const bad = ended.find((key) => jobs[key].state === "failed" || jobs[key].state === "stopped");
+    if (bad && installStepEnded(state.install, jobs[bad].state, jobs[bad].text)) {
+      // The queue is cleared and the button's label comes back; the failure sits beside it.
+      tell("failed", state.install.failure ?? jobs[bad].text);
+      renderBar();
+    } else {
+      advanceInstall(state.install, installIo()).catch(() => {});
+    }
     askNeeds();
   }
   // However many events arrive (a for each over 200 items says several each), the page is drawn

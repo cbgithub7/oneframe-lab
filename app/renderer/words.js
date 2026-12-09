@@ -22,12 +22,13 @@ function fixed(value, places) {
 }
 
 /**
- * A size in bytes as a person reads it: "1.3 GB", "400 MB"; "unknown" for one nobody measured.
- * In the largest unit it reaches, or the next one up where rounding would make it 1000.
+ * A size in bytes as a person reads it: "1.3 GB", "400 MB"; "size not yet measured" for one nobody
+ * measured. In the largest unit it reaches, or the next one up where rounding would make it 1000.
+ * Zero is "0 bytes". Mirrors `files.size_text`.
  * @param {number | null | undefined} size
  */
 export function sizeText(size) {
-  if (typeof size !== "number" || !Number.isFinite(size)) return "unknown";
+  if (typeof size !== "number" || !Number.isFinite(size)) return "size not yet measured";
   const bytes = Math.round(size);
   for (let i = 0; i < UNITS.length; i += 1) {
     let [scale, unit, places] = UNITS[i];
@@ -36,6 +37,27 @@ export function sizeText(size) {
     return `${fixed(bytes / scale, places)} ${unit}`;
   }
   return `${bytes} bytes`;
+}
+
+/**
+ * The size an install would write, as `files.size_with_runtime` says it. Nothing measured:
+ * "size not yet measured". Known bytes and an unmeasured runtime: "1.3 GB, plus a runtime whose
+ * size isn't measured yet".
+ * @param {number | null | undefined} known @param {boolean} unmeasured
+ */
+export function sizeWithRuntime(known, unmeasured) {
+  if (typeof known !== "number" || !Number.isFinite(known)) return "size not yet measured";
+  const said = sizeText(known);
+  return unmeasured ? `${said}, plus a runtime whose size isn't measured yet` : said;
+}
+
+/**
+ * A card's peak on the graphics card, through the one size formatter. `mb` is megabytes.
+ * @param {number | null | undefined} mb
+ */
+export function peakText(mb) {
+  if (typeof mb !== "number" || !Number.isFinite(mb)) return "";
+  return `${sizeText(mb * 1e6)} on the card at most`;
 }
 
 /**

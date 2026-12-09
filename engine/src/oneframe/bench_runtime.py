@@ -103,8 +103,8 @@ def bench(manager: Runtimes, runtime_id: str) -> dict[str, Any]:
 
 
 def _from_mb(size: Any) -> str:
-    """A figure in MB from the machine's profile, as files.size_text writes a size: "unknown" when
-    it was not measured, never zero."""
+    """A figure in MB from the machine's profile, as files.size_text writes a size: "size not yet
+    measured" when it was not measured, never zero."""
     return size_text(size * 1e6 if isinstance(size, int | float) and not isinstance(size, bool) else None)
 
 

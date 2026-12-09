@@ -626,6 +626,12 @@ def test_each_size_is_built_from_its_sam21_config(
     result = world.run(world.photo(32, 24), clicks(32, 24, [point(1, 1)]), events, size=size)
     assert result.status == "done", result.error
     assert [built["config"] for built in sam.built] == [SAM21[size]]
+    # The Loading line uses the manifest's label ("Base+"), not the choice's key (spec 028).
+    labels = json.loads((BUILTIN_NODES_DIR / SEGMENTER / "node.json").read_text(encoding="utf-8"))
+    assert labels["params"]["size"]["choice_labels"]["base_plus"] == "Base+"
+    if size == "base_plus":
+        said = [e.get("message") for e in events.of("stage")]
+        assert "Loading SAM 2.1 (Base+)" in said, said
 
 
 def test_a_run_that_cannot_fit_is_a_memory_failure(tmp_path: Path, events: Events) -> None:

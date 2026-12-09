@@ -27,14 +27,16 @@ from typing import Any
 
 from oneframe import BUILTIN_NODES_DIR, cli
 from oneframe.errors import Failure, Stopped
-from oneframe.files import join_and, size_text
+from oneframe.files import UNMEASURED_ROOM, join_and, size_text, size_with_runtime
 from oneframe.journal import engine_crash, journalled
 from oneframe.layout import Layout
 from oneframe.models.jobs import Jobs, claim_store, hub_endpoint
 from oneframe.models.pin import find_manifest, pin
 from oneframe.models.store import Store, StoreRefused
+from oneframe.needs import runtime_unmeasured
 from oneframe.node import Emit
 from oneframe.registry import discover
+from oneframe.runtimes.manager import Runtimes
 from oneframe.scratch import for_tool
 
 STOPPED = cli.STOPPED
@@ -94,9 +96,13 @@ def _shown(event: dict[str, Any], last: dict[str, Any]) -> None:
         files = event.get("files") or []
         doing = "Downloading" if event.get("what") == "download" else "Checking"
         title = last.get("title", event.get("node"))
+        raw = event.get("bytes")
+        known = raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+        # The same phrase graph.needs and the page use (files.size_with_runtime).
+        phrase = size_with_runtime(known, bool(last.get("unmeasured")))
         _print(
             f"{doing} {len(files)} file{'s' if len(files) != 1 else ''} of {title} "
-            f"({size_text(event.get('bytes'))}) into the model store, {last.get('store')}."
+            f"({phrase}) into the model store, {last.get('store')}."
         )
     elif kind == "pin.resolved":
         _print(f"  {event.get('repo')} at {event.get('revision')}: commit {str(event.get('commit'))[:12]}")
@@ -113,6 +119,9 @@ def _shown(event: dict[str, Any], last: dict[str, Any]) -> None:
             _print(f"  {row.get('name')}: {outcome}{f' ({said})' if said else ''}")
         title = last.get("title", event.get("node"))
         if kind == "model.done":
+            # The download's own bytes fit. An unmeasured runtime was not part of that check.
+            if last.get("unmeasured"):
+                _print(UNMEASURED_ROOM)
             _print(f"Done: {title}'s files are in the model store, {last.get('store')}.")
         elif kind == "model.stopped":
             _print("Stopped; the partial download is kept, and the next download resumes it.")
@@ -174,6 +183,7 @@ def download(
     node: str,
     checkpoints: list[str] | str | None,
     transfer: dict[str, Any] | None = None,
+    runtime_roots: list[Path] | None = None,
 ) -> int:
     """`transfer`: options for each download (a test's TLS context, policy or proxy)."""
     registry = discover(roots)
@@ -188,7 +198,9 @@ def download(
         return cli.BAD_INPUT
     ended: list[dict[str, Any]] = []
     manifest = registry.get(node)
-    last: dict[str, Any] = {"title": manifest.title, "store": Layout(data).models}
+    runtime_id = manifest.run.runtime if manifest.run.where == "runtime" else None
+    unmeasured = runtime_unmeasured(Runtimes(data, runtime_roots), runtime_id)
+    last: dict[str, Any] = {"title": manifest.title, "store": Layout(data).models, "unmeasured": unmeasured}
 
     def say(event: dict[str, Any]) -> None:
         _shown(event, last)
@@ -197,7 +209,7 @@ def download(
 
     jobs = Jobs(data, say, transfer)
     try:
-        claimed = _claimed(lambda: jobs.download(manifest, checkpoints))
+        claimed = _claimed(lambda: jobs.download(manifest, checkpoints, unmeasured_runtime=unmeasured))
     except Failure as exc:
         _print(cli.message_of(exc))
         return cli.BAD_INPUT

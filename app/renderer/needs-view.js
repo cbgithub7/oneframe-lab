@@ -4,7 +4,7 @@
 // per-card Install and Download buttons, and the refusals they meet. Pure, so the node tests check
 // it without a browser; main.js draws it.
 
-import { sizeText } from "./words.js";
+import { sizeText, sizeWithRuntime } from "./words.js";
 
 /** @typedef {Exclude<import("../protocol.js").Page.Answer<"graph.needs">, import("../protocol.js").Page.Stopped>} Needs */
 /** @typedef {import("../protocol.js").Page.Need} Need */
@@ -16,15 +16,24 @@ const INSTALLABLE = new Set(["not_installed", "out_of_date", "moved"]);
 export const INSTALL_ALL = "Install everything this graph needs";
 
 /**
- * The size a press would write, in words: "1.3 GB"; "1.3 GB and more" when a size is not yet
- * measured; "size not yet measured" when none is.
+ * Whether a press would install a runtime whose size is not measured. Its bytes are null, and
+ * they are not added into the total.
+ * @param {Needs} needs
+ */
+export function unmeasuredRuntime(needs) {
+  return needs.items.some((item) => item.kind === "runtime" && item.bytes === null && INSTALLABLE.has(item.state));
+}
+
+/**
+ * The size a press would write, in words: "1.3 GB"; "1.3 GB, plus a runtime whose size isn't
+ * measured yet" when an installable runtime has no size; "size not yet measured" when none is.
  * @param {Needs} needs
  */
 export function totalText(needs) {
   if (needs.items.length === 0) return "";
   const known = needs.items.some((item) => item.bytes !== null);
   if (!known) return "size not yet measured";
-  return `${sizeText(needs.bytes)}${needs.unknown.length ? " and more" : ""}`;
+  return sizeWithRuntime(needs.bytes, unmeasuredRuntime(needs));
 }
 
 /**

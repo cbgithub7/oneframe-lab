@@ -10,6 +10,9 @@ import { fileURLToPath } from "node:url";
 import { cannotRun, choiceText, formModel, readControl } from "../../app/renderer/form.js";
 import { feeds, isSet, openGraph, resetParam, setParam } from "../../app/renderer/graph-model.js";
 import {
+  INSTALLING, INSTALLING_WHY, installAllFace, installStepEnded, newInstall, pressInstallAll,
+} from "../../app/renderer/install-all.js";
+import {
   installAllLabel, installAllWhy, inUseText, itemRefusal, needOf, offerLabel, plannedSteps, refusalOf,
 } from "../../app/renderer/needs-view.js";
 import { readNpz } from "../../app/renderer/npz.js";
@@ -17,7 +20,7 @@ import {
   KINDS, REFUSALS, RUN_ENDS, afterRunEnd, cleared, isShortcut, slowText, failureText, going, held, jobView, offerFor, refused, runView, slotText, started, starting, statusLine,
   notStartedNotice, stopLabel, stoppedPress, stopping,
 } from "../../app/renderer/run-view.js";
-import { joinAnd, sizeText } from "../../app/renderer/words.js";
+import { joinAnd, peakText, sizeText, sizeWithRuntime } from "../../app/renderer/words.js";
 import { REPO_ROOT } from "../../app/main/paths.js";
 
 /** @typedef {import("../../app/protocol.js").Page.Manifest} Manifest */
@@ -731,7 +734,7 @@ test("test_unavailable_actions_and_the_page_chrome", () => {
   // Install is unavailable while a run uses its runtime, and says so.
   /** @type {import("../../app/renderer/needs-view.js").Needs} */
   const needs = { items: [{ kind: "runtime", id: "rt", title: "The Example runtime", state: "out_of_date", bytes: null, steps: ["d"], why: null, short: null }],
-    bytes: 0, unknown: ["The Example runtime"], text: "", short: null };
+    bytes: 0, unknown: ["The Example runtime"], text: "", short: null, notice: null };
   assert.equal(installAllWhy(needs, (runtime) => runtime === "rt", false), "A run is using this runtime. Press Stop, then install it.");
   assert.equal(installAllWhy(needs, () => false, false), null);
 
@@ -780,10 +783,25 @@ test("test_install_everything_states_size_and_checks_space", () => {
       { kind: "runtime", id: "depth_pro", title: "The Depth Pro runtime", state: "not_installed", bytes: 4_700_000_000, steps: ["d"], why: null, short: null },
       { kind: "files", id: "depth.pro", title: "Depth Pro's files", state: "not_downloaded", bytes: 1_300_000_000, steps: ["d"], why: null, checkpoint: null, short: null },
     ],
-    bytes: 6_000_000_000, unknown: [], text: "The Depth Pro runtime (4.7 GB) and Depth Pro's files (1.3 GB)", short: null,
+    bytes: 6_000_000_000, unknown: [], text: "The Depth Pro runtime (4.7 GB) and Depth Pro's files (1.3 GB)", short: null, notice: null,
   };
   assert.equal(installAllLabel(needs), "Install everything this graph needs (6.0 GB)");
-  assert.equal(installAllLabel({ ...needs, unknown: ["The Depth Pro runtime"] }), "Install everything this graph needs (6.0 GB and more)");
+  // As the engine answers it: an unmeasured runtime has no bytes in the total.
+  const unmeasured = {
+    ...needs,
+    items: [
+      { ...needs.items[0], bytes: null },
+      needs.items[1],
+    ],
+    bytes: 1_300_000_000,
+    unknown: ["The Depth Pro runtime"],
+    notice: "The runtime's size isn't measured yet, so leave extra room for it.",
+  };
+  assert.equal(installAllLabel(unmeasured), `Install everything this graph needs (${sizeWithRuntime(1_300_000_000, true)})`);
+  assert.equal(installAllLabel(unmeasured), "Install everything this graph needs (1.3 GB, plus a runtime whose size isn't measured yet)");
+  assert.equal(installAllLabel({ ...unmeasured, items: [unmeasured.items[0]], bytes: 0, unknown: ["The Depth Pro runtime"], notice: null }),
+    "Install everything this graph needs (size not yet measured)");
+  assert.ok(!installAllLabel(unmeasured).includes("and more"));
   assert.equal(installAllLabel({ ...needs, items: [], bytes: 0 }), "Install everything this graph needs");
   assert.equal(installAllWhy({ ...needs, items: [], bytes: 0 }, () => false, false), "Everything this graph needs is installed.");
   assert.equal(refusalOf(needs), null);
@@ -850,5 +868,86 @@ test("the page writes a size as the engine does, exact halves included", () => {
   // same list), exact halves going to the even digit as Python's format does.
   const sizes = [184_500_000, 185_500_000, 1_250_000_000, 1_350_000_000, 999_500_000, 1_323_815_904, 400_000, 100];
   assert.deepEqual(sizes.map(sizeText), ["184 MB", "186 MB", "1.2 GB", "1.4 GB", "1.0 GB", "1.3 GB", "400 KB", "100 bytes"]);
-  assert.equal(sizeText(null), "unknown");
+  assert.equal(sizeText(null), "size not yet measured");
+  assert.equal(sizeText(0), "0 bytes");
+  assert.equal(sizeWithRuntime(1_300_000_000, true), "1.3 GB, plus a runtime whose size isn't measured yet");
+  // 184.5 MB is an exact half: the one formatter rounds it to even, where Math.round would say 185.
+  assert.equal(peakText(184.5), "184 MB on the card at most");
+  assert.equal(peakText(0), "0 bytes on the card at most");
+});
+
+test("install everything is busy from the press, and a second press does the rest only", async () => {
+  // One setup: a double press starts exactly one install and shows Installing… with aria-disabled
+  // (why set, disabled false, so focus stays); a step that fails clears the queue and restores
+  // the label with the failure; a later press, once a runtime is already installed, starts only
+  // the files that remain.
+  /** @type {import("../../app/renderer/needs-view.js").Needs} */
+  const needs = {
+    items: [
+      { kind: "runtime", id: "moge", title: "The MoGe runtime", state: "not_installed", bytes: null, steps: ["moge"], why: null, short: null },
+      { kind: "files", id: "depth.moge2", title: "MoGe-2's files", state: "not_downloaded", bytes: 1_300_000_000, steps: ["moge"], why: null, checkpoint: null, short: null },
+    ],
+    bytes: 1_300_000_000,
+    unknown: ["The MoGe runtime"],
+    text: "The MoGe runtime (size not yet measured)",
+    short: null,
+    notice: "The runtime's size isn't measured yet, so leave extra room for it.",
+  };
+  const label = installAllLabel(needs);
+  /** @type {(value: import("../../app/renderer/needs-view.js").Needs) => void} */
+  let answer = () => {};
+  const pending = new Promise((resolve) => { answer = resolve; });
+  /** @type {string[]} */
+  const started = [];
+  const run = newInstall();
+  /** @type {string[]} */
+  const notices = [];
+  const io = {
+    read: () => pending,
+    refusal: () => /** @type {string | null} */ (null),
+    steps: plannedSteps,
+    start: async (/** @type {{ id: string }} */ step) => { started.push(step.id); return /** @type {const} */ ("started"); },
+    going: () => false,
+    draw: () => {},
+    notice: (/** @type {string} */ text) => { notices.push(text); },
+  };
+  const first = pressInstallAll(run, io);
+  const second = pressInstallAll(run, io);
+  const face = installAllFace(run, label);
+  assert.equal(face.text, INSTALLING);
+  assert.equal(face.why, INSTALLING_WHY);
+  assert.equal(face.disabled, false);
+  assert.equal(run.busy, true);
+  answer(needs);
+  await first;
+  await second;
+  assert.deepEqual(started, ["moge"]);
+  assert.deepEqual(notices, [needs.notice]);
+  assert.equal(installStepEnded(run, "failed", "The download did not finish."), true);
+  assert.deepEqual(run.queue, []);
+  assert.equal(run.busy, false);
+  assert.equal(run.failure, "The download did not finish.");
+  assert.equal(installAllFace(run, label).text, label);
+  assert.equal(installStepEnded(newInstall(), "failed", "a card's own download"), false);
+
+  /** @type {import("../../app/renderer/needs-view.js").Needs} */
+  const rest = {
+    ...needs,
+    items: [needs.items[1]],
+    unknown: [],
+    notice: null,
+  };
+  /** @type {Array<{ kind: string, id: string }>} */
+  const again = [];
+  const follow = newInstall();
+  await pressInstallAll(follow, {
+    ...io,
+    read: async () => rest,
+    start: async (step) => { again.push(step); return "started"; },
+  });
+  assert.deepEqual(again, [{ kind: "files", id: "depth.moge2", checkpoint: null }]);
+  const main = readFileSync(path.join(REPO_ROOT, "app", "renderer", "main.js"), "utf8");
+  assert.match(main, /pressInstallAll\(state\.install/);
+  assert.match(main, /installStepEnded\(state\.install/);
+  assert.match(main, /peakText\(card\.peak_vram_mb\)/);
 });

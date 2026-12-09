@@ -468,7 +468,10 @@ def test_an_optional_extension_is_noted_and_does_not_block(tmp_path: Path) -> No
     extensions = [{"package": "flash", "class": "optional", "for": "fast attention", "why": "slower without"}]
     p = plan(_runtime(tmp_path, extensions=extensions), _machine("8.6", "580.88"))
     assert (p.build, p.blocked) == ("cu130", None)
-    assert p.notes == ["flash (fast attention) is left out: slower without"]
+    from oneframe.files import UNMEASURED_ROOM
+
+    # The demo build gives no disk_mb, so the plan still chooses it and says to leave room.
+    assert p.notes == ["flash (fast attention) is left out: slower without", UNMEASURED_ROOM]
 
 
 def test_too_little_free_disk_blocks_a_build_that_is_not_installed(tmp_path: Path) -> None:
@@ -481,6 +484,22 @@ def test_too_little_free_disk_blocks_a_build_that_is_not_installed(tmp_path: Pat
     )
     assert plan(runtime, _machine("6.1", "560.94", disk=3000), installed={"cu126"}).build == "cu126"
     assert plan(runtime, _machine("6.1", "560.94", disk=7000)).build == "cu126"
+    # Exactly as much free as disk_mb asks still fits: the check is `<`, as space_short's `<=`.
+    equal = plan(runtime, _machine("6.1", "560.94", disk=6000))
+    assert (equal.build, equal.blocked) == ("cu126", None)
+
+
+def test_a_build_with_no_measured_size_is_planned_and_says_to_leave_room(tmp_path: Path) -> None:
+    """A build that gives no disk_mb is still the one this machine gets. It is not blocked, and
+    the plan says to leave room; one already installed does not."""
+    from oneframe.files import UNMEASURED_ROOM
+
+    runtime = _runtime(tmp_path, builds=list(AC1_BUILDS[:2]))
+    planned = plan(runtime, _machine("6.1", "560.94", disk=100))
+    assert planned.blocked is None and planned.build == "cu126"
+    assert UNMEASURED_ROOM in planned.notes
+    installed = plan(runtime, _machine("6.1", "560.94", disk=100), installed={"cu126"})
+    assert UNMEASURED_ROOM not in installed.notes
 
 
 def test_the_processor_build_keeps_to_its_systems_too(tmp_path: Path) -> None:

@@ -234,13 +234,32 @@ def space_short(
     return None if needed <= have else SpaceShort(needed, have, where, what=what, about=about)
 
 
+# Said when a runtime's install size has not been measured. Never written as zero, and never
+# taken to mean the rest of an install fits (spec 028).
+UNMEASURED_RUNTIME = "a runtime whose size isn't measured yet"
+UNMEASURED_ROOM = "The runtime's size isn't measured yet, so leave extra room for it."
+
+
 def size_text(size: float | None) -> str:
-    """A size in bytes as a person reads it: "1.3 GB", "400 MB"; "unknown" for a size nobody
-    measured, which is never written as zero. The one way the engine and its tools write a size
-    (spec 028); the page's is `sizeText` in app/renderer/words.js, which follows it."""
+    """A size in bytes as a person reads it: "1.3 GB", "400 MB"; "size not yet measured" for a
+    size nobody measured, which is never written as zero. The one way the engine and its tools
+    write a size (spec 028); the page's is `sizeText` in app/renderer/words.js, which follows it."""
     if size is None or isinstance(size, bool):
-        return "unknown"
+        return "size not yet measured"
     return _size(round(size), None)
+
+
+def size_with_runtime(known: int | None, unmeasured: bool) -> str:
+    """The size an install would write, as one phrase. Nothing measured (`known` is None):
+    "size not yet measured". Known bytes and an unmeasured runtime: "1.3 GB, plus a runtime whose
+    size isn't measured yet". Otherwise the known size. Zero is "0 bytes"; it is measured.
+    The page's `sizeWithRuntime` in app/renderer/words.js follows this, and it is the only wording."""
+    if known is None:
+        return "size not yet measured"
+    said = size_text(known)
+    if unmeasured:
+        return f"{said}, plus {UNMEASURED_RUNTIME}"
+    return said
 
 
 def join_and(items: list[str]) -> str:

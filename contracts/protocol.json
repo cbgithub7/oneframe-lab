@@ -706,7 +706,8 @@
           "bytes": { "type": "integer", "doc": "the total of the sizes known" },
           "unknown": { "type": "array", "of": "string", "doc": "the titles of those whose size is not yet measured" },
           "text": { "type": "string", "doc": "each, with its size, in one sentence" },
-          "short": { "type": "object", "null": true, "doc": "{message, next}: the refusal a press would meet, when it would not fit on the drive" }
+          "short": { "type": "object", "null": true, "doc": "{message, next}: the refusal a press would meet, when it would not fit on the drive" },
+          "notice": { "type": "string", "null": true, "doc": "said when the known bytes fit but a runtime's size is not yet measured, so the install may go ahead and room should be left for it" }
         }
       }
     },

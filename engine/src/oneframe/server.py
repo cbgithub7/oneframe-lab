@@ -67,7 +67,7 @@ from oneframe.memory.settings import read_settings
 from oneframe.models.catalog import listing, remove_node, remove_unpinned
 from oneframe.models.jobs import Jobs
 from oneframe.models.runs import in_use
-from oneframe.needs import graph_needs
+from oneframe.needs import graph_needs, runtime_unmeasured
 from oneframe.node import Emit, Value
 from oneframe.reading import is_sha256
 from oneframe.registry import Registry, discover
@@ -439,7 +439,11 @@ class Engine:
     def models_download(self, params: dict[str, Any]) -> dict[str, Any]:
         """Fetch a node's files: `{node, checkpoints?}`, a list of checkpoints or "all". Answers at
         once with the job's id; model.* events follow."""
-        return self.models.download(self._node(params), params.get("checkpoints"))
+        manifest = self._node(params)
+        runtime_id = manifest.run.runtime if manifest.run.where == "runtime" else None
+        return self.models.download(
+            manifest, params.get("checkpoints"), runtime_unmeasured(self.runtimes, runtime_id)
+        )
 
     def models_verify(self, params: dict[str, Any]) -> dict[str, Any]:
         """Hash again what the store holds: `{node?}`, one node's files or every file."""

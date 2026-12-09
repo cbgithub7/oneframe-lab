@@ -308,7 +308,7 @@ def step_params(
         elif param.type == "file":
             found = find(imports, value) if imports is not None else None
             if found is None:
-                problems.append(f"{name}: no imported file has the id {value}")
+                problems.append(f"{param.title}: no imported file has the id {value}")
             else:
                 value = str(found)
         params[name] = value

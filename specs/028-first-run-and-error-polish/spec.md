@@ -183,6 +183,10 @@ AC7 in the same PR (`npm audit`). AC6 a local session with `/local-session`, rep
   the space refusal, alone and together: the engine knows each step's files and runtime build.
 - A runtime's size is its build's `disk_mb`, said "not yet measured" until a bench report gives
   it; none is added here, since a definition's edit makes installed runtimes out of date.
+- An unmeasured runtime is never counted as zero: the free-space check uses the known bytes
+  only, and `files.size_with_runtime` (mirrored by `sizeWithRuntime`) says the plus phrase; when
+  those bytes fit, the install may go ahead and `notice` is the room sentence, and a refusal says
+  that too.
 - An unavailable action is `aria-disabled` (it keeps the keyboard's focus) and described by a
   tooltip shown on hover and focus; a press of it is refused before any handler hears it.
 - The can't-run check runs on the page from the form model, answering at once; the engine's plan

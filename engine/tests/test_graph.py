@@ -507,7 +507,7 @@ def test_a_file_param_names_an_import(
             "title": "R",
             "category": "evaluate",
             "outputs": {"text": "Text"},
-            "params": {"path": {"type": "file"}},
+            "params": {"path": {"type": "file", "label": "Photo"}},
         },
         "from pathlib import Path\n"
         "def run(ctx):\n"
@@ -540,6 +540,10 @@ def test_a_file_param_names_an_import(
             plan(reads(value), registry_for(), layout.inputs)
         [problem] = refused.value.problems
         assert (problem["node"], needle in problem["message"]) == ("r", True), problem
+        # Named by the label the card shows, as an empty photo is, not by the param's key.
+        if needle == "no imported file":
+            assert problem["message"].startswith("Photo:"), problem
+            assert not problem["message"].startswith("path:"), problem
 
 
 def test_a_param_with_no_value_is_named_by_its_label(

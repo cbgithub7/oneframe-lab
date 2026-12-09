@@ -85,6 +85,7 @@ def test_a_number_the_machine_did_not_give_is_reported_unknown_not_zero() -> Non
         "install": {"ok": False, "message": "no"},
     }
     report = bench_runtime.render(record)
-    assert "unknown total" in report and "Free disk on the data root: unknown" in report
-    assert "System memory: unknown free of unknown" in report  # a record from before spec 002
+    assert "size not yet measured total" in report
+    assert "Free disk on the data root: size not yet measured" in report
+    assert "System memory: size not yet measured free of size not yet measured" in report
     assert "0 MB" not in report

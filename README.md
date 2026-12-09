@@ -31,16 +31,14 @@ npm start
 
 `npm install` and the first `npm start` fetch about 0.5 GB: Electron, and the Python 3.15 and
 packages the engine runs on, which uv fetches by itself. A Python already on your PC is not used,
-and there is no separate setup step.
+and there is no separate setup step. This needs Node 24.22.2 and uv 0.13.5 or newer.
 
 ## Your first run
 
 1. The app opens "A first look: MoGe-2's depth and points". Press **Pick a photo** on the Photo
    card and choose any photo.
-2. Press **Install everything this graph needs**. It shows what it will fetch and how big it is,
+2. Press **Install everything this graph needs**. It shows what it will download and how big it is,
    and checks your drive has room first:
-    - the MoGe runtime, the Python environment the model runs in: about 4.7 GB with an NVIDIA card,
-      about 0.8 GB without one;
     - MoGe-2's weights: 1.3 GB (`1,323,815,904` bytes).
 
    Each card also has its own Install or Download button, for one thing at a time.
@@ -56,7 +54,7 @@ Set these before `npm start`. In PowerShell they last for that window; in bash, 
 
 | What | PowerShell | bash |
 | --- | --- | --- |
-| Where everything is kept: runtimes, weights, results, logs (default: `%LOCALAPPDATA%\OneframeLab-dev`, or `~/.local/share/oneframe-lab-dev`) | `$env:ONEFRAME_DATA = "D:\OneFrame"` | `export ONEFRAME_DATA=/data/oneframe` |
+| Where everything is kept: runtimes, weights, results, logs (default: `$env:LOCALAPPDATA\OneframeLab-dev` on Windows, `~/.local/share/oneframe-lab-dev` on Linux) | `$env:ONEFRAME_DATA = "D:\OneFrame"` | `export ONEFRAME_DATA=/data/oneframe` |
 | The uv to use, when it is not on your `PATH` | `$env:ONEFRAME_UV = "C:\Tools\uv.exe"` | `export ONEFRAME_UV=/opt/uv/uv` |
 | Folders of your own nodes ([writing a node](docs/nodes.md#folders-of-your-own)); several are separated by `;` on Windows, `:` on Linux | `$env:ONEFRAME_NODES = "D:\my-nodes"` | `export ONEFRAME_NODES=/home/me/my-nodes` |
 | Folders of your own graphs | `$env:ONEFRAME_GRAPHS = "D:\my-graphs"` | `export ONEFRAME_GRAPHS=/home/me/my-graphs` |

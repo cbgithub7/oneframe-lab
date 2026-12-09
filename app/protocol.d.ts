@@ -709,6 +709,8 @@ export declare namespace Wire {
         text: string;
         /** {message, next}: the refusal a press would meet, when it would not fit on the drive */
         short: { [key: string]: unknown } | null;
+        /** said when the known bytes fit but a runtime's size is not yet measured, so the install may go ahead and room should be left for it */
+        notice: string | null;
       } | Stopped;
     };
     /** What a port of a graph's node could connect to, in the graph and by adding a node. Queued, so a stop may answer it {stopped: true}. */
@@ -1634,6 +1636,8 @@ export declare namespace Page {
         text: string;
         /** {message, next}: the refusal a press would meet, when it would not fit on the drive */
         short: { [key: string]: unknown } | null;
+        /** said when the known bytes fit but a runtime's size is not yet measured, so the install may go ahead and room should be left for it */
+        notice: string | null;
       } | Stopped;
     };
     /** What a port of a graph's node could connect to, in the graph and by adding a node. Queued, so a stop may answer it {stopped: true}. */

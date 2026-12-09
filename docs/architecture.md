@@ -268,7 +268,7 @@ registry has problems, a folder of nodes is missing, a job runs, or a running gr
 file. The page may ask `models.download` and `models.stop`; the rest are not on its list yet.
 `graph.needs {graph}` (`oneframe/needs.py`, spec 028) answers each runtime and node's files a
 graph's steps need and lack, each with its size (a runtime's from its build's `disk_mb`, else
-unknown), their total, and the refusal a drive too short for them would bring, alone and together,
+not yet measured, never counted as zero), their total, and the refusal a drive too short for them would bring, alone and together,
 in `files.space_short`'s words; it installs and fetches nothing. The page's "Install everything
 this graph needs" and its per-card Install and Download buttons read it.
 
