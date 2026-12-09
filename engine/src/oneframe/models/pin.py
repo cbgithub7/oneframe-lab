@@ -23,6 +23,9 @@ are listed under `code` and in the report, so a node whose library would run the
 (`trust_remote_code`) shows it. The pin never runs them. A folder it cannot lay out as files on
 every system (an unsafe path, or two paths that differ only in case) is refused, naming the paths;
 so is a gated repository, whose token part waits for a later spec.
+
+Each repository's licence, as its card names it, is in the report and printed by the tool: shown,
+never hidden, and never used to refuse a pin or a run.
 """
 
 from __future__ import annotations
@@ -80,6 +83,7 @@ class Report:
     failed: list[dict[str, Any]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # the manifest's, once written
     code: list[dict[str, Any]] = field(default_factory=list)  # each repository folder's .py files
+    licences: dict[str, str | None] = field(default_factory=dict)  # each repository's, as the hub names it
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -90,8 +94,27 @@ class Report:
             "drifted": self.drifted,
             "failed": self.failed,
             "code": self.code,
+            "licences": self.licences,
             "problems": self.problems,
         }
+
+
+def licence(info: dict[str, Any]) -> str | None:
+    """The licence a repository's card names, as the hub's revision API gives it (its card's
+    `license`, or a `license:` tag); None when it names none. Shown, never used to refuse."""
+    card = info.get("cardData")
+    named = card.get("license") if isinstance(card, dict) else None
+    if isinstance(named, list):
+        named = ", ".join(str(n) for n in named) or None
+    if isinstance(named, str) and named:
+        return named
+    tags = info.get("tags")
+    found = (
+        [t.removeprefix("license:") for t in tags if isinstance(t, str) and t.startswith("license:")]
+        if isinstance(tags, list)
+        else []
+    )
+    return ", ".join(found) or None
 
 
 def find_manifest(roots: list[Path], node: str) -> Path | None:
@@ -140,6 +163,7 @@ def pin(
         revision = urllib.parse.quote(key[1], safe="")
         info = connector.get_json(f"{endpoint}/api/models/{row['hf']}/revision/{revision}")
         resolved[key] = (str(info["id"]), str(info["sha"]), info.get("gated") or False)
+        report.licences[str(info["id"])] = licence(info)
         say(
             {
                 "event": "pin.resolved",
@@ -330,8 +354,18 @@ def _pin_folder(
         report.changed.append({"name": f"{name}/{path}", "old": old_sha, "new": None})
     code = [path for path in sorted(entries) if path.endswith(".py")]
     row.update(revision=commit, files=pinned, code=code)
-    report.code.append({"name": name, "repo": canonical, "commit": commit, "files": code})
-    say({"event": "pin.code", "file": name, "repo": canonical, "commit": commit, "code": code})
+    shown = report.licences.get(canonical)
+    report.code.append({"name": name, "repo": canonical, "commit": commit, "files": code, "licence": shown})
+    say(
+        {
+            "event": "pin.code",
+            "file": name,
+            "repo": canonical,
+            "commit": commit,
+            "code": code,
+            "licence": shown,
+        }
+    )
     return outcomes
 
 

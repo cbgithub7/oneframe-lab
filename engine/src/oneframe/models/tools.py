@@ -232,6 +232,8 @@ def pin_tool(data: Path, roots: list[Path], node: str, transfer: dict[str, Any] 
             f"{row['name']}: {row['repo']} at {row['commit'][:12]} holds {listed}; a library that loads it "
             "with trust_remote_code would run them, and the node that does owns that"
         )
+    for repo, named in report.licences.items():  # shown, never used to refuse
+        _print(f"{repo}: licence {named}" if named else f"{repo}: its card names no licence")
     for problem in report.problems:
         _print(f"{path}: {problem}")
     return 1 if report.failed or report.problems else 0

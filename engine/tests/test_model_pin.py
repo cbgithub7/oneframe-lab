@@ -182,6 +182,7 @@ def test_pin_expands_a_repo_folder_and_reports_code(
     hub.page_size = 2  # the folder's six entries (files and folders) take three pages
     code = b"raise RuntimeError('a pin never runs this')\n"
     repo = hub.repo("Org/Tiny-Model")
+    repo.licence = "mit"
     commit = repo.commit(
         {
             "model/config.json": CONFIG,
@@ -193,7 +194,8 @@ def test_pin_expands_a_repo_folder_and_reports_code(
     )
     path = write_node(make_node, [{"name": "tiny", "hf": "org/tiny-model", "folder": "model"}])
     assert run_pin(tmp_path, node_root) == 0
-    report = json.loads(capsys.readouterr().out)
+    captured = capsys.readouterr()
+    report, said = json.loads(captured.out), captured.err
     (row,) = json.loads(path.read_text(encoding="utf-8"))["files"]
     want = {
         "model/config.json": (CONFIG, "other"),
@@ -219,8 +221,11 @@ def test_pin_expands_a_repo_folder_and_reports_code(
         }
     assert row["code"] == ["model/modeling_tiny.py", "model/sub/tokenizer.py"]
     assert report["code"] == [
-        {"name": "tiny", "repo": "Org/Tiny-Model", "commit": commit, "files": row["code"]}
+        {"name": "tiny", "repo": "Org/Tiny-Model", "commit": commit, "files": row["code"], "licence": "mit"}
     ]
+    assert report["licences"] == {"Org/Tiny-Model": "mit"}  # shown, and the pin not refused for it
+    assert "model/modeling_tiny.py, model/sub/tokenizer.py" in said and "trust_remote_code" in said
+    assert "Org/Tiny-Model: licence mit" in said
     assert report["problems"] == [] and report["failed"] == []
     assert len([r for r in hub.requests("hub") if "/tree/" in r.path]) == 3  # every page read
     assert {sha(d) for d, _kind in want.values()} <= set(Store(tmp_path / "data").stored())
