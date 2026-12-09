@@ -1,6 +1,6 @@
 # 027: The model store's view per runtime (Hugging Face layout)
 
-Status: approved
+Status: in progress (PR #99)
 Owner approval: 2026-12-05, with 025 to 027 as one decision; every open question answered
 as recommended
 
