@@ -16,6 +16,13 @@ what was checked, and only a person decides to trust the new bytes.
 
 A URL is fetched again on every pin, since nothing but its bytes says whether it changed; a file at
 a pinned commit is fetched only when the store does not hold it.
+
+A repository folder (spec 027: a row with `folder` in place of `path`) is expanded from the hub's
+tree API into a pin per file, each with its size, sha256, format and `gated`, and its `.py` files
+are listed under `code` and in the report, so a node whose library would run them
+(`trust_remote_code`) shows it. The pin never runs them. A folder it cannot lay out as files on
+every system (an unsafe path, or two paths that differ only in case) is refused, naming the paths;
+so is a gated repository, whose token part waits for a later spec.
 """
 
 from __future__ import annotations
@@ -32,6 +39,7 @@ from typing import Any
 from oneframe.errors import Failure
 from oneframe.files import write_text
 from oneframe.manifest import ManifestError, load
+from oneframe.models.schema import GATED_FOLDER, unsafe_path
 from oneframe.models.store import Store
 from oneframe.models.transport import Connector, DownloadFailed, Transfer
 from oneframe.node import Emit
@@ -71,6 +79,7 @@ class Report:
     drifted: list[dict[str, Any]] = field(default_factory=list)  # changed under an unchanged pin: left
     failed: list[dict[str, Any]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # the manifest's, once written
+    code: list[dict[str, Any]] = field(default_factory=list)  # each repository folder's .py files
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -80,6 +89,7 @@ class Report:
             "changed": self.changed,
             "drifted": self.drifted,
             "failed": self.failed,
+            "code": self.code,
             "problems": self.problems,
         }
 
@@ -145,10 +155,13 @@ def pin(
             for r in rows
             if isinstance(r, dict)
             and isinstance(r.get("hf"), str)
+            and "folder" not in r
             and (r["hf"].lower(), str(r.get("revision") or "main")) == (repo_lower, revision)
         ]
-        entries = connector.get_json(
-            f"{endpoint}/api/models/{canonical}/paths-info/{commit}", {"paths": paths}
+        entries = (
+            connector.get_json(f"{endpoint}/api/models/{canonical}/paths-info/{commit}", {"paths": paths})
+            if paths
+            else []
         )
         described[(canonical, commit)] = {str(e["path"]): e for e in entries if isinstance(e, dict)}
 
@@ -158,6 +171,13 @@ def pin(
                 continue
             name = str(row.get("name"))
             try:
+                if "folder" in row and isinstance(row.get("hf"), str):
+                    report.files.extend(
+                        _pin_folder(
+                            row, name, endpoint, resolved, connector, store, stop, say, options, report
+                        )
+                    )
+                    continue
                 outcome = _pin_one(
                     row, name, endpoint, resolved, described, store, stop, say, options, report
                 )
@@ -224,6 +244,114 @@ def _pin_one(
     row.update(size=size, sha256=sha, format=kind)
     say({"event": "pin.file", "file": name, "sha256": sha, "size": size, "format": kind})
     return {"name": name, "sha256": sha, "size": size, "format": kind, "outcome": "pinned"}
+
+
+def _pin_folder(
+    row: dict[str, Any],
+    name: str,
+    endpoint: str,
+    resolved: dict[tuple[str, str], tuple[str, str, Any]],
+    connector: Connector,
+    store: Store,
+    stop: threading.Event,
+    say: Emit,
+    options: dict[str, Any],
+    report: Report,
+) -> list[dict[str, Any]]:
+    """A repository folder expanded into a pin per file (spec 027), its `.py` files listed under
+    `code`. Refused whole, with nothing of it pinned, for a gated repository or one that cannot be
+    laid out as files; the rows it writes once every file is pinned."""
+    given = str(row.get("revision") or "main")
+    canonical, commit, gated = resolved[(row["hf"].lower(), given)]
+    row.update(hf=canonical, gated=f"{endpoint}/{canonical}" if gated else False)
+    if gated:
+        raise DownloadFailed(
+            f"{canonical} is a gated repository: files.{name} {GATED_FOLDER}. Nothing of it was pinned.",
+            "gated",
+            0,
+            "Use a repository that is not gated, or wait for the spec that brings hub tokens.",
+        )
+    folder = str(row.get("folder") or "")
+    tree = f"{endpoint}/api/models/{canonical}/tree/{commit}"
+    if folder:
+        tree += "/" + urllib.parse.quote(folder)
+    entries = {
+        str(e["path"]): e
+        for e in connector.get_json_pages(f"{tree}?recursive=true")
+        if isinstance(e, dict) and e.get("type") == "file" and isinstance(e.get("path"), str)
+    }
+    _refuse_what_cannot_be_laid_out(canonical, name, sorted(entries))
+    if not entries:
+        raise DownloadFailed(f"{canonical} has no files in {folder or 'its root'} at {commit}.", "not_found")
+    unchanged = given == commit and bool(row.get("files"))
+    before = {
+        str(e["path"]): e
+        for e in row.get("files") or []
+        if isinstance(e, dict) and isinstance(e.get("path"), str)
+    }
+    pinned: list[dict[str, Any]] = []
+    outcomes: list[dict[str, Any]] = []
+    for path, entry in sorted(entries.items()):
+        label, old = f"{name}/{path}", before.get(path) or {}
+        recorded, recorded_size = old.get("sha256"), old.get("size")
+        size = int(entry["size"])
+        lfs = entry.get("lfs")
+        sha_hint = str(lfs["oid"]) if isinstance(lfs, dict) and lfs.get("oid") else None
+        held = (
+            unchanged
+            and isinstance(recorded, str)
+            and sha_hint in (None, recorded)
+            and recorded_size == size
+            and store.presence(recorded, size).status == "present"
+        )
+        if held:
+            sha_hint = str(recorded)  # a file at an unchanged commit, already held: nothing to fetch
+        if unchanged and recorded is not None and sha_hint is not None and sha_hint != recorded:
+            outcomes.append(_drifted(report, say, label, recorded, sha_hint, recorded_size, size))
+            pinned.append(dict(old))
+            continue
+        if sha_hint is not None and store.presence(sha_hint, size).status == "present":
+            sha = sha_hint
+        else:
+            source = f"{endpoint}/{canonical}/resolve/{commit}/{urllib.parse.quote(path)}"
+            sha, size = _fetch(source, sha_hint, size, store, stop, say, label, options)
+        if unchanged and recorded is not None and sha != recorded:
+            outcomes.append(_drifted(report, say, label, recorded, sha, recorded_size, size))
+            pinned.append(dict(old))
+            continue
+        kind = sniff(store.blob(sha))
+        if recorded is not None and recorded != sha:
+            report.changed.append({"name": label, "old": recorded, "new": sha})
+        pinned.append({"path": path, "size": size, "sha256": sha, "format": kind, "gated": False})
+        say({"event": "pin.file", "file": label, "sha256": sha, "size": size, "format": kind})
+        outcomes.append({"name": label, "sha256": sha, "size": size, "format": kind, "outcome": "pinned"})
+    for path in sorted(set(before) - set(entries)):  # gone with the new commit
+        old_sha = before[path].get("sha256")
+        report.changed.append({"name": f"{name}/{path}", "old": old_sha, "new": None})
+    code = [path for path in sorted(entries) if path.endswith(".py")]
+    row.update(revision=commit, files=pinned, code=code)
+    report.code.append({"name": name, "repo": canonical, "commit": commit, "files": code})
+    say({"event": "pin.code", "file": name, "repo": canonical, "commit": commit, "code": code})
+    return outcomes
+
+
+def _refuse_what_cannot_be_laid_out(repo: str, name: str, paths: list[str]) -> None:
+    """A folder whose paths cannot all be files on every system (spec 027's risk): an unsafe path,
+    or two that differ only in case, which Windows and macOS cannot keep apart. Names them."""
+    why = [f"{path!r} {reason}" for path in paths if (reason := unsafe_path(path)) is not None]
+    seen: dict[str, str] = {}
+    for path in paths:
+        other = seen.setdefault(path.lower(), path)
+        if other != path:
+            why.append(f"{other!r} and {path!r} differ only in case")
+    if why:
+        raise DownloadFailed(
+            f"files.{name}: {repo} cannot be laid out as files on every system, so nothing of it was "
+            f"pinned: {'; '.join(why)}.",
+            None,
+            0,
+            "Name a folder of the repository that leaves these paths out.",
+        )
 
 
 def _drifted(

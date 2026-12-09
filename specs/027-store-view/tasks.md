@@ -6,7 +6,7 @@ Each task leaves `npm run check` and `npm run engine:check` green. Tick as they 
   `app/main/paths.js`, held equal; `ctx.snapshot` and `ctx.revision`. AC3, AC8.
 - [x] 2. **The view builder** in `models/store.py`: hub layout, `refs/main`, hard links with a
   copy fallback. AC1, AC2.
-- [ ] 3. **Pin expansion and the code report**; a gated repo is refused with a clear message.
+- [x] 3. **Pin expansion and the code report**; a gated repo is refused with a clear message.
   AC4.
 - [ ] 4. **Remove and in-use**: removing a checkpoint removes only its view; a view a run reads
   is not rebuilt. AC5, AC6.
