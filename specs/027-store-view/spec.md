@@ -95,6 +95,38 @@ copy fallback is a unit case). No hardware step.
 - The code report only reports; it never runs a repo's code at pin time.
 - Licences are shown and never hidden; they are not used to block a run. Weights are never
   bundled.
+- The manifest form is a `files` row with `folder` in place of `path`, its pinned `files` and
+  `code` inside it, each file a `FileSpec` named `<row>/<path>`: download, verify, list, remove and
+  the in-use guard then treat a folder's files as they treat any file, with no second path.
+- `ctx.snapshot` gives the snapshot's root, as `snapshot_download` does, not the folder within it:
+  a library given a repository id looks from the root.
+- The view lives at `models/views/<runtime>/`, beside the store it links to, so a hard link never
+  crosses a drive; `Store.view` refuses a runtime name that is not one folder.
+- The scheduler lays out the view in the step, before it takes its slot (a view waiting for
+  another run must not hold a slot that run needs), and again at each attempt for the fitted
+  checkpoint's files; a view already right is left in a few `stat`s.
+- A run lists the views it reads in `reading.json`'s new `views` key, format still 1: an older app
+  knows no views, so it cannot misread one, and a new key is not a format change (architecture.md).
+- `HF_HUB_CACHE` is set only for a job that reads a folder; other runs keep 006's environment.
+- The per-runtime commit rule is a registry problem on each node that breaks it, naming the
+  others, so the rest of the registry still loads; one manifest's own rows are held by the schema.
+- The view has its own lock, `views`, apart from the store's, so a run laying out a view never
+  waits on a download; a remove takes both, store first.
+- A copy is recognised as already laid out by its size and modification time (a copy keeps the
+  blob's), a link by its inode; anything else is replaced.
+- On Windows, a hard link's read-only flag is the blob's, so deleting a link clears and restores
+  it on the blob: the store's files stay read-only.
+- Removing a checkpoint unlinks its files from every runtime's view, the files kept for another
+  checkpoint included, unless another node or checkpoint still reads that repository at that
+  commit: a view is a whole snapshot or nothing.
+- A run that must wait for a view says nothing new (the spec changes no protocol); it waits
+  inside its step, watching Stop, as a queued step does.
+- The pin refuses a folder it cannot lay out with kind `download` and no reason (no declared
+  reason fits, and adding one is a protocol change); a gated one with `gated`, as a file.
+- Licences are read from the hub's revision API (the card's `license`, or a `license:` tag), put
+  in the pin's report and printed; nothing refuses on them.
+- The offline test library is a fixture copied into the test node's folder, not a package in the
+  tiny runtime: the runtime's lock stays as it is and no dependency is added.
 
 ## Out of scope
 

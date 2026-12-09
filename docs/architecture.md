@@ -37,6 +37,7 @@ Engine (Python 3.15, uv): registry · graph planner · scheduler · cache
 | ways | Cheaper ways a node tries one step after running out of memory (`ctx.fallbacks`); `made_with` records the way each step finished |
 | key | A cache entry's name, a hash of all that produced it; a value is `<key>:<port>` |
 | data root, model store | The one folder everything is written under; and the part of it that holds model files, once each by sha256 |
+| view | A runtime's read-only copy of the repository folders its nodes read, in the Hugging Face cache layout (`models/views/<runtime>/models--<owner>--<name>/`), made of hard links to the store's files, or copies where links are refused ([spec 027](../specs/027-store-view/spec.md)) |
 | journal | The record of every event of a run, an install or a model job, kept before the event is sent |
 | ending | A run's, install's or job's last event (`run.done`, `runtime.failed`, ...), sent after what it held is free |
 | door | `engine:request`, the page's one way to the engine, through `app/main/door.js` |
@@ -63,7 +64,7 @@ Engine (Python 3.15, uv): registry · graph planner · scheduler · cache
 | Environment | `oneframe/environment.py`, `app/main/paths.js` | What every child inherits (never the engine's own Python or a hub token) and what the engine sets: a run offline, its writes under the root; uv's folders under the root |
 | Runtimes | `oneframe/runtimes/` | Find runtime definitions (`definition.py`); plan the build a machine runs (`plan.py`, which loads neither the manager nor the install); install it (`install.py`); check and remove it, and give the executors its interpreter, variables and cache folder, and the scheduler its fit's target and cache key (`manager.py`) ([runtimes.md](runtimes.md)) |
 | Hardware | `oneframe/hardware.py` | The machine profile a plan reads: NVIDIA cards, driver, OS, system memory (total and available), free disk |
-| Model store | `oneframe/models/` | The files nodes read ([spec 003](../specs/003-model-store/spec.md)): declared in manifests (`schema.py`), kept once each by sha256 under `models/` (`store.py`), fetched on `http.client` by a transport that heals itself (`transport.py`, which fetches a runtime's sources too), as download and verify jobs (`jobs.py`), checked before a run (`runs.py`), listed and removed (`catalog.py`), pinned (`pin.py`); the two command-line tools (`tools.py`) |
+| Model store | `oneframe/models/` | The files nodes read ([spec 003](../specs/003-model-store/spec.md)): declared in manifests (`schema.py`), kept once each by sha256 under `models/` (`store.py`, which lays out each runtime's view too), fetched on `http.client` by a transport that heals itself (`transport.py`, which fetches a runtime's sources too), as download and verify jobs (`jobs.py`), checked before a run (`runs.py`), listed and removed (`catalog.py`), pinned (`pin.py`); the two command-line tools (`tools.py`) |
 | Archives | `oneframe/archives.py` | Unpacking a runtime's pinned source, which stays inside its folder; the source is fetched by the model store's transport (`fetch_source` in `oneframe/runtimes/install.py`) |
 | Layout | `oneframe/layout.py`, `app/main/paths.js`, `contracts/layout.json` | The data root, defined once, and every path under it; the root file and its format |
 | Files | `oneframe/files.py` | Writing a file in one step (`write_text`), the one JSON writer, which never replaces a newer format; operating-system locks; the one file hash (`sha256_file`), move into place (`replace`, which waits on Windows while another program holds the target) and free space (`free_bytes`), with what a download that will not fit says (`space_short`) |
@@ -202,8 +203,9 @@ its `device` (`cuda` with its `card`, `cpu`, or `engine`) and `behind`, the run 
 of it (with their `item` and `of`); a step another run is making at the same key says it without a
 device, and is answered from the cache. A wait watches its run's stop. `run.stop {run}` stops that
 run; without `run`, every run and every run still queued, and its answer lists the `runs` it
-stops. A runtime any run uses is neither installed over nor removed, the files any run reads stay
-listed, and the engine's close stops them all. On the page, Run and Run to here stay enabled while
+stops. A runtime any run uses is neither installed over nor removed, the files and views any run
+reads stay listed, and the engine's close stops them all. A run that needs a view at another
+commit than one a live run reads waits for that run, watching its own stop, before it moves it. On the page, Run and Run to here stay enabled while
 a run goes; each card shows the newest run that named its step, so an older run's late events do
 not overwrite it (a run's place among them is the order Run was pressed, so a late `run.start`
 of an older run takes nothing back); a queued card says what it waits for and behind what; Stop
@@ -263,7 +265,8 @@ path or a query, since a signed URL's are a credential. `models.stop`
 ends a job within 2 s and keeps its partial; one job runs at a time across processes.
 `models.list` answers what the store holds for each node, by shared files and by checkpoint, and
 what no node pins, without the network; `models.remove {node, checkpoint?}` or
-`{unpinned: [...]}` deletes only that, keeping a file another node pins, and is refused while the
+`{unpinned: [...]}` deletes only that, keeping a file another node pins (a file it deletes leaves
+every runtime's view with it: a view never outlives its files), and is refused while the
 registry has problems, a folder of nodes is missing, a job runs, or a running graph may read the
 file. The page may ask `models.download` and `models.stop`; the rest are not on its list yet.
 

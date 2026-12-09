@@ -127,6 +127,16 @@ fetch it and what its bytes must be ([spec 003](../specs/003-model-store/spec.md
   has left to fetch together (a partial counts what it lacks). One that will not fit fails every
   file, `no_space`, writing nothing, in the words of `files.space_short`: the size it needs, the
   space free, the folder, and what to do next.
+- **A repository folder** ([spec 027](../specs/027-store-view/spec.md)), for a library that loads
+  a model by its repository id (`transformers`, `diffusers`): a row with `folder` (a folder of the
+  repository, `""` for all of it) in place of `path`. The pin expands it into `files`, one pinned
+  entry per file (`path`, `size`, `sha256`, `format`, `gated`), and lists its `.py` files under
+  `code`, which a library would run with `trust_remote_code` and which the node that does owns; it
+  shows the repository's licence and never blocks on it. A gated repository is refused until hub
+  tokens come. The nodes of one runtime pin a repository's folders at one commit. Before the node
+  starts, its files are laid out in its runtime's view, and the child's `HF_HUB_CACHE` names it, so
+  the library finds them offline through `refs/main`; `ctx.snapshot(name)` gives the snapshot's
+  folder and `ctx.revision(name)` its commit. The view is read-only: never write into it.
 - **Write the sources, then pin.** `npm run models:pin -- <node>` resolves each commit and fills
   in the sizes, sha256s, formats and `gated`. Until then the manifest is refused, with every problem
   named at once; so is a file in a node that runs in the engine, and a `path` that cannot be a file
