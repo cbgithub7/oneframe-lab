@@ -187,7 +187,10 @@ def pin(
             if paths
             else []
         )
-        described[(canonical, commit)] = {str(e["path"]): e for e in entries if isinstance(e, dict)}
+        # Merged: two revisions given (a commit, and a branch now at it) resolve to one commit.
+        described.setdefault((canonical, commit), {}).update(
+            {str(e["path"]): e for e in entries if isinstance(e, dict)}
+        )
 
     try:
         for row in rows:

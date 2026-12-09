@@ -513,11 +513,19 @@ class Scheduler:
         """These files' repository folders, laid out in the node's runtime's view (spec 027): each
         folder's snapshot by its name. A view at another commit that a run in any process still
         reads is waited for, and a Stop ends the wait. A view the system will not let be laid out
-        (a full drive taking a copy, a file held open) fails this step, kind `store`, never the run."""
+        (a full drive taking a copy, a file held open) fails this step, kind `store`, never the run;
+        a runtime's name that is not one folder's fails it as an unknown runtime (none can have it)."""
         folders = [spec for spec in specs if spec.folder is not None]
         if not folders or self.store is None or manifest.run.where != "runtime":
             return {}
         layout, runtime = self.store.layout, str(manifest.run.runtime)
+        try:
+            self.store.view(runtime)
+        except ValueError:
+            raise RuntimeMissing(
+                f"No runtime called {runtime!r} is defined: a runtime's name is one folder's.",
+                reason="unknown",
+            ) from None
         try:
             return self.store.lay_out(runtime, folders, lambda: views_in_use(layout), run.stop)
         except OSError as exc:

@@ -222,6 +222,22 @@ def _read_only(path: Path) -> bool:
     return not path.stat().st_mode & stat.S_IWRITE
 
 
+@pytest.mark.parametrize(
+    "code",
+    [[{}], [["config.json"]], ["missing.py"], "config.json"],
+    ids=["an object", "a list", "a path not in the folder", "not a list"],
+)
+def test_a_folders_code_list_that_is_not_its_files_is_a_problem(tmp_path: Path, code: Any) -> None:
+    """A folder row's `code` names its files by path; anything else, an object or a list among them
+    included, is a problem named in the manifest, never a crash of the registry."""
+    row = hub_folder("tiny", REPO, commit_of("code"), TINY)
+    row["code"] = code
+    folder = tmp_path / "node"
+    folder.mkdir()
+    problems = _problems(folder, _node(folder, files=[row]))
+    assert problems == ["files.tiny.code should list the folder's code files (npm run models:pin)"], problems
+
+
 def test_a_view_has_the_hub_layout(tmp_path: Path) -> None:
     """AC1: a runtime's view lays a folder's files out as `snapshots/<commit>/<paths>`, with
     `refs/main` holding the commit, as the hub's own cache does."""
@@ -378,6 +394,38 @@ def test_removing_one_checkpoint_keeps_a_folder_another_reads(
     assert not snapshot.exists()
 
 
+def test_removing_a_node_takes_its_runtimes_view_of_a_folder_another_runtime_reads(
+    tmp_path: Path, make_node: MakeNode, node_root: Path
+) -> None:
+    """Views are per runtime: removing a node whose folder a node in another runtime also reads keeps
+    the files (that node pins them) and that runtime's view, and takes the removed node's own."""
+    files = {"config.json": b'{"layers": 2}', "weights/model.bin": b"shared " * 300}
+    commit = commit_of("two runtimes")
+    for node_id, runtime in (("test.one", "rt_one"), ("test.two", "rt_two")):
+        make_node(
+            {
+                "id": node_id,
+                "version": "1",
+                "title": "Reads a repository folder",
+                "category": "evaluate",
+                "outputs": {"text": "Text"},
+                "run": {"where": "runtime", "runtime": runtime, "entry": "node.py:run"},
+                "files": [hub_folder("tiny", REPO, commit, files)],
+            }
+        )
+    data = tmp_path / "data"
+    put(data, *files.values())
+    registry = discover([node_root])
+    store = Store(data)
+    one = store.lay_out("rt_one", registry.get("test.one").files, set)["tiny"].path
+    two = store.lay_out("rt_two", registry.get("test.two").files, set)["tiny"].path
+    done = remove_node(store, registry, [node_root], registry.get("test.one"), None, None)
+    assert done["failed"] == [] and done["removed"] == [], done
+    assert sorted(k["name"] for k in done["kept"]) == ["tiny/config.json", "tiny/weights/model.bin"]
+    assert not one.exists() and not (data / "models" / "views" / "rt_one").exists()
+    assert _entries(two) == sorted(files), "the other runtime's node still reads its view"
+
+
 def test_a_view_entry_the_system_will_not_delete_is_refused_and_the_file_stays_read_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -433,3 +481,31 @@ def test_removing_a_file_leaves_a_copy_of_another_of_its_size_and_time(
     store.drop(sha(files["a.bin"]))
     assert not a.exists() and not (snapshot / "a.bin").exists()
     assert copy_of_b.read_bytes() == files["b.bin"] and b.is_file()
+
+
+def test_dropping_a_stored_file_that_changed_takes_its_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where views are copies, a stored file that changed on disk (what verify drops) has a new
+    size or time, not its copies': dropping it still takes them, known by their bytes."""
+    files = {"a.bin": b"A" * 4096, "b.bin": b"B" * 4096}
+    commit = commit_of("changed")
+    specs = _folder_specs(tmp_path, [hub_folder("tiny", REPO, commit, files)])
+    data = tmp_path / "data"
+    put(data, *files.values())
+
+    def refused(source: Path, target: Path) -> None:
+        raise OSError(errno.EXDEV, "the drive cannot link these", str(target))
+
+    monkeypatch.setattr(store_module, "hard_link", refused)
+    store = Store(data)
+    snapshot = store.lay_out("copied", specs, set)["tiny"].path
+    for name, changed in (("a.bin", b"changed" * 100), ("b.bin", b"C" * 4096)):  # a new size; one size
+        blob = store.blob(sha(files[name]))
+        blob.chmod(stat.S_IREAD | stat.S_IWRITE)
+        blob.write_bytes(changed)
+        os.utime(blob, ns=(blob.stat().st_atime_ns, blob.stat().st_mtime_ns + 5 * 10**9))
+        blob.chmod(stat.S_IREAD)
+        store.drop(sha(files[name]))
+        assert not blob.exists() and not (snapshot / name).exists(), name
+    assert not (data / "models" / "views" / "copied").exists()

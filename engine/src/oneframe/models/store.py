@@ -503,19 +503,27 @@ class Store:
         files.remove_tree(folder)  # only its folders are left
         _prune(folder.parent, self.layout.views)
 
-    def unview(self, repo: str, commit: str, paths: Iterable[str], in_use: Callable[[], set[str]]) -> None:
-        """These paths of a repository's snapshot at `commit`, gone from every runtime's view, and
-        the folders left empty with them: what removing a checkpoint takes of a file it keeps for
-        another (catalog.py), since a view never outlives what pins it. A runtime's view that a run
-        in any process lists as read (`in_use`, asked under the views lock, which a run's lay-out
-        takes too) is left whole: the files kept are still the store's."""
+    def unview(
+        self,
+        repo: str,
+        commit: str,
+        paths: Iterable[str],
+        in_use: Callable[[], set[str]],
+        kept: Iterable[str] = (),
+    ) -> None:
+        """These paths of a repository's snapshot at `commit`, gone from every runtime's view but
+        those `kept` names (a runtime a node that still reads them runs in), and the folders left
+        empty with them: what removing a checkpoint takes of a file it keeps for another
+        (catalog.py), since a view never outlives what pins it. A runtime's view that a run in any
+        process lists as read (`in_use`, asked under the views lock, which a run's lay-out takes
+        too) is left whole: the files kept are still the store's."""
         if not self.layout.views.is_dir():
             return
-        paths = list(paths)
+        paths, kept = list(paths), set(kept)
         with self._views_lock(None, VIEW_LOCK_WAIT_S):
             read = in_use()
             for runtime in self.layout.views.iterdir():
-                if view_id(runtime.name, repo, commit) in read:
+                if runtime.name in kept or view_id(runtime.name, repo, commit) in read:
                     continue
                 snapshot = runtime / repo_folder(repo) / "snapshots" / commit
                 entries = [snapshot.joinpath(*path.split("/")) for path in paths]
@@ -526,12 +534,19 @@ class Store:
 
     def _unview(self, blob: Path) -> None:
         """Every view entry that is this stored file, a link or a copy, gone, and the folders left
-        empty with them: a view never outlives its files."""
+        empty with them: a view never outlives its files. A copy is known by its bytes, hashed, at a
+        size the file has or had: the stored file may have changed since it was copied (verify drops
+        one so), and two files of one size can share a time on the drives that take copies (FAT32
+        keeps it to 2 s), so neither its time nor the file's tells, and another's copies stay."""
+        record = self.record(blob.name)
+        sizes = {record.size} if isinstance(record, Record) else set()
+        with contextlib.suppress(OSError):
+            sizes.add(blob.stat().st_size)
         entries = [
             path
             for snapshot in self.layout.views.glob("*/models--*/snapshots/*")
             for path in snapshot.rglob("*")
-            if path.is_file() and _same(blob, path, hashed=True)
+            if path.is_file() and _is_of(blob, path, sizes)
         ]
         self._unlink_entries(entries)
         for path in entries:
@@ -593,22 +608,36 @@ def _snapshots_but(folder: Path, commit: str) -> list[str]:
         return []
 
 
-def _same(blob: Path, entry: Path, hashed: bool = False) -> bool:
-    """Whether a view entry is this stored file: a hard link of it, or a copy (the same size and the
-    modification time copy2 kept). Laying out a snapshot trusts that: within one commit a path's
-    bytes are the pin's. With `hashed`, a copy is also hashed, since two stored files of one size
-    can share a time on the drives that take copies (FAT32 keeps it to 2 s): what deleting a stored
-    file's entries asks, so another's are never taken with them."""
+def _linked(one: os.stat_result, two: os.stat_result) -> bool:
+    return bool(two.st_ino) and (one.st_dev, one.st_ino) == (two.st_dev, two.st_ino)
+
+
+def _same(blob: Path, entry: Path) -> bool:
+    """Whether a view entry is already laid out as this stored file: a hard link of it, or a copy
+    (the same size and the modification time copy2 kept). Laying out a snapshot trusts that: within
+    one commit a path's bytes are the pin's."""
     try:
         one, two = blob.stat(), entry.stat()
     except OSError:
         return False
-    if two.st_ino and (one.st_dev, one.st_ino) == (two.st_dev, two.st_ino):
+    if _linked(one, two):
         return True
-    if two.st_nlink != 1 or (one.st_size, one.st_mtime_ns) != (two.st_size, two.st_mtime_ns):
+    return two.st_nlink == 1 and (one.st_size, one.st_mtime_ns) == (two.st_size, two.st_mtime_ns)
+
+
+def _is_of(blob: Path, entry: Path, sizes: set[int]) -> bool:
+    """Whether a view entry is this stored file, for deleting it with the file: a hard link of it,
+    or a copy holding the bytes its name (the sha256) names, at one of `sizes`, hashed to tell."""
+    try:
+        one, two = blob.stat(), entry.stat()
+    except OSError:
+        return False
+    if _linked(one, two):
+        return True
+    if two.st_nlink != 1 or two.st_size not in sizes:
         return False
     try:
-        return not hashed or sha256_file(entry) == blob.name
+        return sha256_file(entry) == blob.name
     except OSError:
         return False
 

@@ -333,7 +333,9 @@ def _folder(
         found.append((str(path), *_identity(where, entry, problems)))
     code = row.get("code")
     listed = {path for path, *_ in found}
-    if code is not None and (not isinstance(code, list) or not all(c in listed for c in code)):
+    if code is not None and (
+        not isinstance(code, list) or not all(isinstance(c, str) and c in listed for c in code)
+    ):
         problems.append(f"{at}.code should list the folder's code files (npm run models:pin)")
     if len(problems) > start:
         return ()

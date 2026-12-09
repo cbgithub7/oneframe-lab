@@ -252,6 +252,29 @@ def test_pin_expands_a_repo_folder_and_reports_code(
     assert "files" not in json.loads(path.read_text(encoding="utf-8"))["files"][0]
 
 
+def test_a_file_pinned_at_a_commit_and_a_folder_at_main_there_both_pin(
+    tmp_path: Path, hub: Hosts, make_node: MakeNode, node_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A file pinned at a commit and a folder of the same repository asked for at `main`, which is
+    that commit: each revision resolves to one commit, and the file is found there as the folder
+    is, neither answer taking the other's place."""
+    repo = hub.repo("Org/Tiny-Model")
+    commit = repo.commit({"model.bin": MODEL, "sub/config.json": CONFIG})
+    path = write_node(
+        make_node,
+        [
+            {"name": "model", "hf": repo.id, "revision": commit, "path": "model.bin"},
+            {"name": "tiny", "hf": repo.id, "folder": "sub"},
+        ],
+    )
+    assert run_pin(tmp_path, node_root) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["failed"] == [] and report["problems"] == [], report
+    rows = files_of(path)
+    assert (rows["model"]["sha256"], rows["model"]["revision"]) == (sha(MODEL), commit)
+    assert [(f["path"], f["sha256"]) for f in rows["tiny"]["files"]] == [("sub/config.json", sha(CONFIG))]
+
+
 def test_a_tree_that_names_a_page_again_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """A host whose next page is one already read (a loop) ends the listing, so a pin cannot go on
     for ever; a page that is not a list is refused too."""

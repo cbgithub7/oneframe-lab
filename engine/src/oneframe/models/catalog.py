@@ -300,19 +300,15 @@ def remove_node(
     by_folder: dict[tuple[str, str], list[str]] = {}
     for spec in specs:
         repo, commit = spec.repo, spec.revision
-        if (
-            spec.folder is not None
-            and repo is not None
-            and commit is not None
-            and (repo_folder(repo), commit) in views
-        ):
+        if spec.folder is not None and repo is not None and commit is not None:
             by_folder.setdefault((repo, commit), []).append(str(spec.path))
 
     def unview() -> list[dict[str, Any]]:
         failed: list[dict[str, Any]] = []
         for (repo, commit), paths in by_folder.items():
+            kept = views.get((repo_folder(repo), commit), set())
             try:
-                store.unview(repo, commit, paths, lambda: views_in_use(store.layout))
+                store.unview(repo, commit, paths, lambda: views_in_use(store.layout), kept)
             except StoreRefused as exc:
                 failed.append({"view": f"{repo}@{commit}", **exc.to_json()})
         return failed
@@ -326,31 +322,34 @@ def remove_node(
 
 def _views_of(
     registry: Registry, manifest: Manifest, specs: list[FileSpec], checkpoint: str | None
-) -> set[tuple[str, str]]:
-    """The repositories (by their view's folder name) and commits whose view entries removing these
-    files takes: each of their repository folders that no other node, nor another checkpoint of this
-    one, also reads at that commit. Removing one checkpoint, a file it shares with another stays."""
+) -> dict[tuple[str, str], set[str]]:
+    """The repositories (by their view's folder name) and commits of these files' folders, each with
+    the runtimes whose views keep it: those of the nodes that still read it at that commit, another
+    checkpoint of this one included. Every other runtime's view of it goes; removing one checkpoint,
+    a folder it shares with another stays, and a view is per runtime, so another runtime's node
+    reading the same folder keeps only its own."""
     leaving = {s.name for s in specs if checkpoint is None or not set(s.checkpoints) - {checkpoint}}
-    staying = {
-        (str(s.repo).lower(), s.revision)
-        for m in registry.nodes.values()
-        for s in m.files
-        if s.folder is not None and not (m.id == manifest.id and s.name in leaving)
-    }
+    staying: dict[tuple[str, str | None], set[str]] = {}
+    for m in registry.nodes.values():
+        if m.run.where != "runtime":
+            continue
+        for s in m.files:
+            if s.folder is not None and not (m.id == manifest.id and s.name in leaving):
+                staying.setdefault((str(s.repo).lower(), s.revision), set()).add(str(m.run.runtime))
     return {
-        (repo_folder(str(s.repo)), str(s.revision))
+        (repo_folder(str(s.repo)), str(s.revision)): staying.get((str(s.repo).lower(), s.revision), set())
         for s in specs
-        if s.folder is not None and (str(s.repo).lower(), s.revision) not in staying
+        if s.folder is not None
     }
 
 
-def _views_read(store: Store, views: set[tuple[str, str]]) -> list[str]:
-    """Of these views, those a run in any process lists as read, in every runtime."""
+def _views_read(store: Store, views: dict[tuple[str, str], set[str]]) -> list[str]:
+    """Of these views, those a run in any process lists as read, in a runtime that does not keep it."""
     return sorted(
         view
         for view in views_in_use(store.layout)
-        for repo, commit in views
-        if view.endswith(f"/{repo}@{commit}")
+        for (repo, commit), kept in views.items()
+        if view.endswith(f"/{repo}@{commit}") and view.split("/", 1)[0] not in kept
     )
 
 

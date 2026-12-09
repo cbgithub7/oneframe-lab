@@ -606,6 +606,38 @@ def test_a_view_that_cannot_be_laid_out_fails_its_step_not_the_run(
     assert [e["kind"] for e in events.of("run.failed")] == ["store"]
 
 
+def test_a_runtime_name_that_is_not_a_folder_fails_its_step_not_the_run(
+    tmp_path: Path, make_node: MakeNode, node_root: Path, events: Events
+) -> None:
+    """A node reading a repository folder whose runtime's name could not be a view's folder (no
+    runtime can have it) fails its step as an unknown runtime, never the run as an engine bug, and
+    nothing is laid out."""
+    files = {"config.json": b'{"commit": 1}'}
+    make_node(
+        {
+            "id": "test.view_hold",
+            "version": "1",
+            "title": "Reads its folder",
+            "category": "evaluate",
+            "outputs": {"text": "Text"},
+            "params": {"gate": {"type": "string", "default": ""}},
+            "run": {"where": "runtime", "runtime": "my runtime", "entry": "node.py:run"},
+            "devices": ["cpu"],
+            "files": [hub_folder("tiny", "Org/Tiny-Model", commit_of("named"), files)],
+        },
+        VIEW_HOLD,
+    )
+    data = tmp_path / "data"
+    put(data, *files.values())
+    graph = Graph.from_json({"version": 1, "nodes": {"r": {"node": "test.view_hold"}}, "edges": []})
+    result = scheduler(data, node_root).run(graph, events.append)
+    assert result.status == "failed" and result.error is not None
+    failed = failure(events)
+    assert (failed["kind"], failed["reason"], failed["step"]) == ("runtime", "unknown", "r"), failed
+    assert "'my runtime'" in failed["message"] and events.of("node.start") == []
+    assert not Layout(data).views.exists()
+
+
 def test_a_list_of_what_is_read_that_will_not_go_is_written_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
