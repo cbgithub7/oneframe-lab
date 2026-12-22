@@ -34,15 +34,15 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@playwright/test": "1.65.0",
-    "@types/node": "24.19.2",
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
     "@types/three": "0.187.0",
-    "electron": "45.2.3",
+    "electron": "45.8.2",
     "esbuild": "0.28.2",
-    "eslint": "10.14.0",
-    "globals": "17.14.0",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
     "three": "0.187.0",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "allowScripts": {
     "electron": true,
